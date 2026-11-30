@@ -273,6 +273,12 @@ private struct SessionRow: View {
             HStack(spacing: 8) {
                 StatusBadge(session: session)
                 Text(session.name).font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
+                    .layoutPriority(1)
+                if let label = session.secretLabel {
+                    Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.tail)
+                        .accessibilityLabel("Secret: \(label)")
+                }
                 Spacer(minLength: 4)
                 HStack(spacing: 8) {
                     if let tokens, tokens.total > 0 {
@@ -664,6 +670,7 @@ private struct StatusBadge: View {
         case .waiting(.question): "Question"
         case .waiting(.plan): "Plan"
         case .waiting(.permission): "Approval"
+        case .waiting(.secret): "Secret"
         case .failed: "Failed"
         case .running: "Running"
         case .done: "Done"

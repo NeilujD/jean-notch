@@ -37,6 +37,11 @@ Jean's built-in WebSocket server, unless you turn on an [experimental feature](#
   moves when a run finishes. Over the limit, the count turns orange with a ⚠ icon. The
   default limit is 10 million. Change it in the menu (**Token Warning**), or set any value with
   `defaults write build.jean.notch tokenWarning -int 3000000` (0 turns it off).
+- **Secret:** when a session asks for a secret with Jean MCP's `request_secret` tool, its row
+  shows an orange "Secret" with what it asks for, for example "Secret  my-session  OpenAI API key",
+  and the alert plays the waiting sound. The notch has no form for it: click the row and type
+  the secret in Jean. The row stays until you open the session or its next run starts.
+  JeanNotch never reads or shows a secret value.
 - **Alert:** when a session starts waiting, finishes, or fails, the notch expands and plays a
   soft system sound (mute it in the menu). Bringing Jean to the front does not mark sessions read.
 - **Click a row:** brings Jean to the front and asks it to select that session. This marks the
