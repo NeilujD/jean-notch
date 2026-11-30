@@ -25,6 +25,8 @@ public struct SessionState: Equatable, Sendable, Identifiable {
     var asksInText = false
     /// What a `.waiting(.secret)` session asks for, from `request_secret`'s `input.label`.
     public internal(set) var secretLabel: String?
+    /// The session that started this one through Jean MCP, from the snapshot.
+    public internal(set) var delegatedBy: AllSessionsResponse.DelegatedBy?
 
     /// Lower is more urgent; nil means hidden.
     public var urgency: Int? {
@@ -43,14 +45,45 @@ public struct WorktreeGroup: Equatable, Identifiable, Sendable {
     public let worktreeId: String
     public let projectName: String
     public let worktreeName: String
-    public let sessions: [SessionState]
+    public let clusters: [SessionCluster]
 
-    public init(worktreeId: String, projectName: String, worktreeName: String, sessions: [SessionState]) {
-        self.worktreeId = worktreeId
-        self.projectName = projectName
-        self.worktreeName = worktreeName
-        self.sessions = sessions
+    /// Session rows in display order.
+    public var sessions: [SessionState] { clusters.flatMap(\.sessions) }
+
+    /// The first `limit` session rows in board order, keeping their groups and clusters.
+    public static func limit(_ groups: [WorktreeGroup], to limit: Int) -> [WorktreeGroup] {
+        var left = limit
+        return groups.compactMap { group in
+            var clusters: [SessionCluster] = []
+            for cluster in group.clusters where left > 0 {
+                var kept = cluster
+                if cluster.lead != nil { left -= 1 }
+                kept.subSessions = Array(cluster.subSessions.prefix(left))
+                left -= kept.subSessions.count
+                clusters.append(kept)
+            }
+            guard !clusters.isEmpty else { return nil }
+            return WorktreeGroup(
+                worktreeId: group.worktreeId, projectName: group.projectName,
+                worktreeName: group.worktreeName, clusters: clusters
+            )
+        }
     }
+}
+
+/// A lead session and the visible sessions it started through Jean MCP (one indent level).
+/// A session that started nothing is a cluster with no sub-sessions.
+public struct SessionCluster: Equatable, Identifiable, Sendable {
+    public let id: String
+    /// The lead row; nil when the lead is hidden (idle and read): the view shows "↳ leadName".
+    public let lead: SessionState?
+    public let leadName: String
+    /// The lead itself was started from another worktree: its row shows "↳ name" as a caption.
+    public let externalLeadName: String?
+    /// Visible sub-sessions, most urgent first, indented under the lead.
+    public internal(set) var subSessions: [SessionState]
+
+    public var sessions: [SessionState] { (lead.map { [$0] } ?? []) + subSessions }
 }
 
 public enum Urgency: Equatable, Sendable {
@@ -95,6 +128,7 @@ public struct SessionBoard: Equatable, Sendable {
                     status: Self.status(of: dto),
                     changedAt: dto.updatedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? requestedAt
                 )
+                state.delegatedBy = dto.delegatedBy
                 if let old = sessions[dto.id] {
                     state.unread = old.unread
                     let snapshotIsQuiet = state.status == .idle || state.status == .failed || state.status == .done
@@ -303,20 +337,56 @@ public struct SessionBoard: Equatable, Sendable {
 
     // MARK: Views of the board
 
-    /// Visible sessions grouped by worktree; groups and rows sorted by urgency, then recency.
+    /// Visible sessions grouped by worktree, then by lead session. Groups and clusters sort by
+    /// urgency, then recency, of their first row; sub-sessions sort the same way under their lead.
     public var visibleGroups: [WorktreeGroup] {
         let visible = sessions.values.filter { $0.urgency != nil }
         let byWorktree = Dictionary(grouping: visible, by: \.worktreeId)
         let groups = byWorktree.map { worktreeId, members in
-            let sorted = members.sorted(by: Self.moreUrgent)
+            let byLead = Dictionary(grouping: members) { lead(of: $0) }
+            let clusters = byLead.map { leadId, rows in
+                // `lead(of:)` returns a session on the board.
+                let lead = sessions[leadId]!
+                let shown = lead.urgency != nil
+                return SessionCluster(
+                    id: leadId,
+                    lead: shown ? lead : nil,
+                    leadName: lead.name,
+                    externalLeadName: shown ? externalLeadName(of: lead) : nil,
+                    subSessions: rows.filter { $0.id != leadId }.sorted(by: Self.moreUrgent)
+                )
+            }
+            .sorted { Self.moreUrgent($0.sessions[0], $1.sessions[0]) }
             return WorktreeGroup(
                 worktreeId: worktreeId,
-                projectName: sorted[0].projectName,
-                worktreeName: sorted[0].worktreeName,
-                sessions: sorted
+                projectName: members[0].projectName,
+                worktreeName: members[0].worktreeName,
+                clusters: clusters
             )
         }
         return groups.sorted { Self.moreUrgent($0.sessions[0], $1.sessions[0]) }
+    }
+
+    /// Id of the topmost session in the same worktree that started `session`, directly or
+    /// through another sub-session (Jean nests up to 2 levels; the notch indents one).
+    /// `session.id` when no such session is on the board.
+    private func lead(of session: SessionState) -> String {
+        var top = session
+        var seen: Set<String> = [session.id]
+        while let id = top.delegatedBy?.originSessionId, let parent = sessions[id],
+              parent.worktreeId == session.worktreeId {
+            // A loop has no top: show the session on its own.
+            guard seen.insert(id).inserted else { return session.id }
+            top = parent
+        }
+        return top.id
+    }
+
+    /// Name of the session in another worktree (or no longer on the board) that started `lead`.
+    private func externalLeadName(of lead: SessionState) -> String? {
+        guard let link = lead.delegatedBy else { return nil }
+        guard let origin = sessions[link.originSessionId] else { return link.originName }
+        return origin.worktreeId == lead.worktreeId ? nil : origin.name
     }
 
     static func moreUrgent(_ a: SessionState, _ b: SessionState) -> Bool {

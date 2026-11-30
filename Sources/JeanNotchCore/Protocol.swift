@@ -314,9 +314,11 @@ public struct AllSessionsResponse: Decodable, Equatable, Sendable {
         public let waitingForInputType: String?
         /// True when any `pending_*` approval list on the session is non-empty.
         public let hasPendingApproval: Bool
+        /// The session that started this one through Jean MCP; nil for a session the user started.
+        public let delegatedBy: DelegatedBy?
 
         enum CodingKeys: String, CodingKey {
-            case id, name, updatedAt, archivedAt, lastRunStatus, waitingForInput, waitingForInputType
+            case id, name, updatedAt, archivedAt, lastRunStatus, waitingForInput, waitingForInputType, delegatedBy
             case pendingPermissionDenials, pendingCodexPermissionRequests, pendingOpencodePermissionRequests
             case pendingCodexCommandApprovalRequests, pendingCodexUserInputRequests
             case pendingCodexMcpElicitationRequests, pendingCodexDynamicToolCallRequests
@@ -331,6 +333,7 @@ public struct AllSessionsResponse: Decodable, Equatable, Sendable {
             lastRunStatus = try c.decodeIfPresent(String.self, forKey: .lastRunStatus)
             waitingForInput = try c.decodeIfPresent(Bool.self, forKey: .waitingForInput) ?? false
             waitingForInputType = try c.decodeIfPresent(String.self, forKey: .waitingForInputType)
+            delegatedBy = try? c.decodeIfPresent(DelegatedBy.self, forKey: .delegatedBy)
             let pendingKeys: [CodingKeys] = [
                 .pendingPermissionDenials, .pendingCodexPermissionRequests, .pendingOpencodePermissionRequests,
                 .pendingCodexCommandApprovalRequests, .pendingCodexUserInputRequests,
@@ -339,6 +342,20 @@ public struct AllSessionsResponse: Decodable, Equatable, Sendable {
             hasPendingApproval = pendingKeys.contains { key in
                 ((try? c.decodeIfPresent([Opaque].self, forKey: key)) ?? nil)?.isEmpty == false
             }
+        }
+    }
+
+    /// Jean's `SessionDelegatedBy`: the lead session that sent this one work.
+    public struct DelegatedBy: Decodable, Equatable, Sendable {
+        public let originSessionId: String
+        public let originWorktreeId: String
+        /// The lead's name; nil when Jean cannot read the lead (deleted).
+        public let originName: String?
+
+        public init(originSessionId: String, originWorktreeId: String, originName: String? = nil) {
+            self.originSessionId = originSessionId
+            self.originWorktreeId = originWorktreeId
+            self.originName = originName
         }
     }
 

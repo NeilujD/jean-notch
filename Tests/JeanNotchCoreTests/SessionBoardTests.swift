@@ -420,3 +420,99 @@ private func unreadResponse(_ ids: String...) -> Data {
     #expect(board.sessions["s"]?.status == .waiting(.secret))
     #expect(board.sessions["s"]?.secretLabel == "Token")
 }
+
+// MARK: Sub-sessions
+
+/// A session JSON entry: `lead` makes it a sub-session of that session id in `leadWorktree`.
+private func sub(_ id: String, _ status: String = "running", lead: String? = nil, leadWorktree: String = "w1",
+                 leadName: String? = nil, updatedAt: Int = 1763400000) -> String {
+    var link = ""
+    if let lead {
+        let name = leadName.map { #","origin_name":"\#($0)""# } ?? ""
+        link = #","delegated_by":{"origin_session_id":"\#(lead)","origin_worktree_id":"\#(leadWorktree)"\#(name)}"#
+    }
+    return #"{"id":"\#(id)","name":"\#(id)","updated_at":\#(updatedAt),"last_run_status":"\#(status)"\#(link)}"#
+}
+
+private func board(_ worktrees: [String: [String]]) throws -> SessionBoard {
+    let entries = worktrees.sorted { $0.key < $1.key }.map { id, sessions in
+        #"{"project_id":"p","project_name":"proj","worktree_id":"\#(id)","worktree_name":"\#(id)","worktree_path":"/tmp/\#(id)","sessions":[\#(sessions.joined(separator: ","))]}"#
+    }
+    let json = #"{"entries":[\#(entries.joined(separator: ","))]}"#
+    var board = SessionBoard()
+    board.load(try snakeCaseDecoder.decode(AllSessionsResponse.self, from: Data(json.utf8)), requestedAt: t0)
+    return board
+}
+
+@Test func snapshotDecodesDelegatedBy() throws {
+    let board = try board(["w1": [sub("a", lead: "lead", leadName: "Lead"), sub("b")]])
+    #expect(board.sessions["a"]?.delegatedBy == .init(originSessionId: "lead", originWorktreeId: "w1", originName: "Lead"))
+    #expect(board.sessions["b"]?.delegatedBy == nil)
+}
+
+@Test func subSessionsNestUnderTheirLeadInUrgencyOrder() throws {
+    // lead2 runs; its subs are older, still listed under it. "solo" started nothing.
+    var board = try board(["w1": [
+        sub("lead", updatedAt: 1763400010), sub("solo", updatedAt: 1763400020),
+        sub("a", lead: "lead", updatedAt: 1763400001), sub("b", "crashed", lead: "lead"),
+    ]])
+    board.loadUnread(["b"], requestedAt: t0.addingTimeInterval(60))
+    let group = try #require(board.visibleGroups.first)
+    #expect(group.clusters.map(\.id) == ["solo", "lead"])
+    let lead = group.clusters[1]
+    #expect(lead.lead?.id == "lead")
+    #expect(lead.subSessions.map(\.id) == ["b", "a"])
+    #expect(lead.externalLeadName == nil)
+    #expect(group.sessions.map(\.id) == ["solo", "lead", "b", "a"])
+}
+
+@Test func sessionsWithoutLeadStayFlat() throws {
+    let board = try board(["w1": [sub("x"), sub("y")]])
+    let group = try #require(board.visibleGroups.first)
+    #expect(group.clusters.allSatisfy { $0.subSessions.isEmpty && $0.lead?.id == $0.id })
+}
+
+@Test func hiddenLeadStillGroupsItsVisibleSubSessions() throws {
+    // The lead finished and was read: hidden. Its running subs keep a "↳ lead" header.
+    let board = try board(["w1": [sub("lead", "completed"), sub("a", lead: "lead"), sub("b", lead: "lead")]])
+    let cluster = try #require(board.visibleGroups.first?.clusters.first)
+    #expect(cluster.lead == nil)
+    #expect(cluster.leadName == "lead")
+    #expect(Set(cluster.subSessions.map(\.id)) == ["a", "b"])
+    #expect(board.visibleGroups.first?.clusters.count == 1)
+}
+
+@Test func leadInAnotherWorktreeIsACaption() throws {
+    let board = try board([
+        "w1": [sub("lead")],
+        "w2": [sub("a", lead: "lead", leadName: "stale name"), sub("gone", lead: "deleted", leadWorktree: "w9", leadName: "Old lead")],
+    ])
+    let w2 = try #require(board.visibleGroups.first { $0.worktreeId == "w2" })
+    let captions = Dictionary(uniqueKeysWithValues: w2.clusters.map { ($0.id, $0.externalLeadName) })
+    // The board's own name for the lead wins; Jean's name covers a lead not on the board.
+    #expect(captions == ["a": "lead", "gone": "Old lead"])
+    #expect(w2.clusters.allSatisfy { $0.lead != nil && $0.subSessions.isEmpty })
+}
+
+@Test func secondLevelSubSessionsIndentOnceUnderTheTopLead() throws {
+    let board = try board(["w1": [sub("lead"), sub("a", lead: "lead"), sub("aa", lead: "a")]])
+    let cluster = try #require(board.visibleGroups.first?.clusters.first)
+    #expect(cluster.lead?.id == "lead")
+    #expect(Set(cluster.subSessions.map(\.id)) == ["a", "aa"])
+}
+
+@Test func delegationCycleDoesNotHang() throws {
+    let board = try board(["w1": [sub("a", lead: "b"), sub("b", lead: "a")]])
+    #expect(board.visibleGroups.first?.sessions.count == 2)
+}
+
+@Test func rowLimitCountsSessionsNotHeaders() throws {
+    let board = try board(["w1": [
+        sub("lead", "completed"), sub("a", lead: "lead"), sub("b", lead: "lead"),
+        sub("solo", updatedAt: 1763399000),
+    ]])
+    let shown = WorktreeGroup.limit(board.visibleGroups, to: 2)
+    #expect(shown.flatMap(\.sessions).count == 2)
+    #expect(shown.first?.clusters.count == 1)
+    #expect(shown.first?.clusters.first?.lead == nil)
+}
