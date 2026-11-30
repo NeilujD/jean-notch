@@ -230,3 +230,29 @@ private func usage(_ json: String) throws -> ProviderUsage {
     let message = try parse(#"{"type":"event","event":"chat:tool_use","payload":{"session_id":"s1","worktree_id":"w1","id":"t1","name":"mcp__jean__get_secret","input":{"label":"x"}}}"#)
     #expect(message == .event(.toolUse(ref, name: "mcp__jean__get_secret")))
 }
+
+// OpenCode 2.x `question` tool input, as Jean emits it (jean-core/src/chat/opencode_v2/forms.rs).
+private let openCodeQuestionEvent = #"{"type":"event","event":"chat:tool_use","payload":{"session_id":"s1","worktree_id":"w1","id":"call_1","name":"question","input":{"questions":[{"question":"Which color?","header":"Color","options":[{"label":"Red","description":"Warm"},{"label":"Blue","description":"Cold"}]},{"question":"Which sizes?","header":"Sizes","multiple":true,"options":[{"label":"S"},{"label":"M"}]}]}}}"#
+
+@Test func parsesOpenCodeQuestionToolUseIntoACard() throws {
+    guard case .event(.openCodeQuestion(let r, let question)) = try parse(openCodeQuestionEvent) else {
+        Issue.record("not an OpenCode question")
+        return
+    }
+    #expect(r == ref)
+    #expect(question.id == "call_1")
+    #expect(question.form == .openCode)
+    #expect(question.situation.isEmpty)
+    #expect(question.questions.map(\.question) == ["Which color?", "Which sizes?"])
+    #expect(question.questions.map(\.multiSelect) == [false, true])
+    #expect(question.questions[0].options.map(\.label) == ["Red", "Blue"])
+    #expect(question.questions[0].options[0].description == "Warm")
+}
+
+@Test func openCodeQuestionWithoutQuestionsStaysAToolUse() throws {
+    // OpenCode 1.x can send a placeholder input before Jean reads the question.
+    for input in ["0", "{}", #"{"questions":[]}"#] {
+        let message = try parse(#"{"type":"event","event":"chat:tool_use","payload":{"session_id":"s1","worktree_id":"w1","id":"call_1","name":"question","input":\#(input)}}"#)
+        #expect(message == .event(.toolUse(ref, name: "question")), "\(input)")
+    }
+}
