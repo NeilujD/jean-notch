@@ -109,25 +109,97 @@ private func textDetail(_ content: String) throws -> SessionDetail {
     #expect(!pending.isAnswered(by: [:]))
 }
 
-@Test func inlineQuestionFollowsJeansParserRules() {
-    #expect(InlineQuestion("Steps:\n1. Build\n2. Test") == nil)
-    #expect(InlineQuestion("Pick?\nReply with a number:\n1. Only one") == nil)
-    #expect(InlineQuestion("Pick?\nReply with a number:\n1. Same\n2. Same") == nil)
-    #expect(InlineQuestion("Pick?\nReply with a number:\n1. A\n3. C") == nil)
+@Test func inlineQuestionsFollowJeansParserRules() {
+    #expect(InlineQuestions("Steps:\n1. Build\n2. Test") == nil)
+    #expect(InlineQuestions("Pick?\nReply with a number:\n1. Only one") == nil)
+    #expect(InlineQuestions("Pick?\nReply with a number:\n1. Same\n2. Same") == nil)
+    #expect(InlineQuestions("Pick?\nReply with a number:\n1. A\n3. C") == nil)
+    #expect(InlineQuestions("Reply with a number later.\n\nSteps:\n1. Read\n2. Write") == nil)
+    let nine = (1...9).map { "\($0). O\($0)" }.joined(separator: "\n")
+    #expect(InlineQuestions("Pick?\nReply with a number:\n" + nine) == nil)
 
-    let cueAfter = InlineQuestion("Intro.\n\nWhich one?\n1) A\n   more about A\n2) B\n\nReply with one option.")
-    #expect(cueAfter?.question == "Which one?")
-    #expect(cueAfter?.options == ["A", "B"])
+    let cueAfter = InlineQuestions("Intro.\n\nWhich one?\n1) A\n   more about A\n2) B\n\nReply with one option.")
+    #expect(cueAfter?.questions.map(\.question) == ["Which one?"])
+    #expect(cueAfter?.questions.first?.options.map(\.label) == ["A", "B"])
+    #expect(cueAfter?.questions.first?.multiSelect == false)
     #expect(cueAfter?.rest == "Intro.")
 
-    let lastListWins = InlineQuestion("Old?\nReply with a number:\n1. X\n2. Y\n\nNew?\nReply with a number:\n1. [P](https://p.example)\n2. Q")
-    #expect(lastListWins?.question == "New?")
-    #expect(lastListWins?.options == ["P", "Q"])
+    #expect(InlineQuestions("Reply with a number:\n1. A\n2. B")?.questions.first?.question == "Choose an option")
 
-    #expect(InlineQuestion("Reply with a number:\n1. A\n2. B")?.question == "Choose an option")
+    // The first list's cue is the second list's first item: no question line is left for it.
+    let sharedCue = InlineQuestions("A?\n1. X\n2. Y\n1. Reply with a number\n2. Z\nReply with a number.")
+    #expect(sharedCue?.questions.map(\.question) == ["A?", "Choose an option"])
 
-    let cueTwice = InlineQuestion("Reply with a number. Reply with the option you like: which?\n1. Red\n2. Blue")
-    #expect(cueTwice?.question == "Reply with the option you like: which?")
+    let cueTwice = InlineQuestions("Reply with a number. Reply with the option you like: which?\n1. Red\n2. Blue")
+    #expect(cueTwice?.questions.first?.question == "Reply with the option you like: which?")
+}
+
+// Ported from Jean v1.0.19 src/components/chat/inline-question-utils.test.ts.
+
+@Test func jeanReadsAQuestionInTheRecapAndRemovesTheList() throws {
+    let text = [
+        "## Recap", "", "Excalidraw has Select and Hand tools.", "", "Which mode do you want?", "",
+        "Reply with a number:", "", "1. Select + Hand buttons (**my recommendation**)", "",
+        "2. Strict `Excalidraw` modes", "3. Do not add modes", "", "- Waiting for your choice.",
+    ].joined(separator: "\n")
+    let asked = try #require(InlineQuestions(text))
+    #expect(asked.questions == [.init(question: "Which mode do you want?", options: [
+        .init(label: "Select + Hand buttons (my recommendation)"),
+        .init(label: "Strict Excalidraw modes"),
+        .init(label: "Do not add modes"),
+    ])])
+    #expect(asked.rest == "## Recap\n\nExcalidraw has Select and Hand tools.\n\n- Waiting for your choice.")
+}
+
+@Test func jeanAcceptsTheCueAfterTheListAndOnTheQuestionLine() throws {
+    let after = try #require(InlineQuestions("Steps:\n1. Read\n2. Test\n\nHow next?\n1. Open a PR\n2. Keep working\n\nReply with the number."))
+    #expect(after.questions.map(\.question) == ["How next?"])
+    #expect(after.questions[0].options.map(\.label) == ["Open a PR", "Keep working"])
+
+    let sameLine = try #require(InlineQuestions("Which one? Reply with a number:\n1. A\n2. B"))
+    #expect(sameLine.questions == [.init(question: "Which one?", options: [.init(label: "A"), .init(label: "B")])])
+    #expect(sameLine.rest == "")
+}
+
+private let twoQuestions = [
+    "Two choices left.", "",
+    "Q1: Keep the full command text?", "Reply with a number:", "1. Hash only", "2. Full text", "",
+    "Q2: Which timeouts?", "Reply with one or more numbers:", "1. Local", "2. Remote", "3. None",
+].joined(separator: "\n")
+
+@Test func jeanReadsEveryQuestionAndItsPickMode() throws {
+    let asked = try #require(InlineQuestions(twoQuestions))
+    #expect(asked.questions.map(\.question) == ["Q1: Keep the full command text?", "Q2: Which timeouts?"])
+    #expect(asked.questions.map { $0.options.map(\.label) } == [["Hash only", "Full text"], ["Local", "Remote", "None"]])
+    #expect(asked.questions.map(\.multiSelect) == [false, true])
+    #expect(asked.rest == "Two choices left.")
+}
+
+@Test func multiSelectCuesFollowJean() {
+    func multiple(_ cue: String) -> Bool? { InlineQuestions("Pick?\n\(cue)\n1. A\n2. B")?.questions.first?.multiSelect }
+    #expect(multiple("Reply with one or more numbers:") == true)
+    #expect(multiple("Reply with any options.") == true)
+    #expect(multiple("Reply with the numbers you want:") == true)
+    #expect(multiple("Reply with one option:") == false)
+    #expect(multiple("Reply with a number.") == false)
+}
+
+@Test func jeanAnswersEachQuestionWithItsPicksInOrder() throws {
+    let pending = try #require(try textDetail(twoQuestions).pendingQuestion)
+    #expect(pending.situation == "Two choices left.")
+    #expect(pending.answerText(for: [0: [1], 1: [1, 0]])
+        == "Q1: Keep the full command text?\n2. Full text\n\nQ2: Which timeouts?\n1. Local\n2. Remote")
+    // Send needs one pick; a question without a pick is sent as not answered.
+    #expect(pending.answerText(for: [1: [2]]) == "Q1: Keep the full command text?\nNo answer\n\nQ2: Which timeouts?\n3. None")
+    #expect(pending.isAnswered(by: [1: [2]]))
+    #expect(!pending.isAnswered(by: [0: [], 1: []]))
+}
+
+@Test func jeanSendsTheNumberAndTheOptionText() throws {
+    let pending = try #require(try textDetail("Q?\nReply with one or more numbers:\n1. Alpha\n2. Beta\n3. Gamma").pendingQuestion)
+    #expect(pending.questions[0].multiSelect)
+    #expect(pending.answerText(for: [0: [1]]) == "2. Beta")
+    #expect(pending.answerText(for: [0: [2, 0]]) == "1. Alpha\n3. Gamma")
 }
 
 @Test func readsTheTextBlocksWhenContentIsEmpty() throws {
