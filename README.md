@@ -235,6 +235,12 @@ scripts/bundle.sh      # release build → build/JeanNotch.app (ad-hoc signed)
 open build/JeanNotch.app
 ```
 
+In Jean, the **Run** button uses `jean.json`: `scripts/dev.sh` runs the tests, builds the app
+and runs it in the foreground (**Stop** quits it). It first quits every other JeanNotch, because
+only one can hold the notch, and opens `/Applications/JeanNotch.app` again when it ends.
+`scripts/dev.sh test` runs only the tests; `scripts/dev.sh run` skips them. New worktrees
+run `swift build` as their setup script.
+
 If `swift test` fails with `plugin for module 'TestingMacros' not found` or
 `no such module 'Testing'`, your Command Line Tools do not give Swift Testing to SwiftPM
 (seen with Swift 6.4.2). Then run:

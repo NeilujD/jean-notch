@@ -1,0 +1,6 @@
+{
+  "scripts": {
+    "setup": "swift build",
+    "run": "scripts/dev.sh"
+  }
+}
