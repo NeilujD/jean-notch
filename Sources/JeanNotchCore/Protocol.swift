@@ -14,7 +14,7 @@ public struct SessionRef: Equatable, Sendable {
 }
 
 public enum WaitKind: String, Equatable, Sendable {
-    case question, plan, permission
+    case question, plan, permission, secret
 }
 
 /// The Jean events JeanNotch reacts to. Everything else is dropped at parse time.
@@ -30,6 +30,9 @@ public enum JeanEvent: Equatable, Sendable {
     /// Codex/OpenCode/Devin ask mid-run; the run resumes once answered.
     case approvalRequest(SessionRef, WaitKind)
     case toolUse(SessionRef, name: String)
+    /// The agent called Jean MCP's `request_secret`: the run ends, and Jean asks the user for
+    /// the secret. `label` names it (for example "OpenAI API key"); never a secret value.
+    case secretRequest(SessionRef, label: String?)
     /// Jean's desktop app polls each worktree's PR every 5 minutes and broadcasts the result.
     case prStatus(PrStatus)
     case structureChanged
@@ -71,9 +74,29 @@ public enum JeanEvent: Equatable, Sendable {
             return .approvalRequest(ref, .permission)
         case "chat:tool_use":
             guard let toolName = payload?.name else { return nil }
+            if jeanMcpToolName(toolName) == "request_secret" {
+                return .secretRequest(ref, label: payload?.input?.label)
+            }
             return .toolUse(ref, name: toolName)
         default: return nil
         }
+    }
+
+    /// Port of Jean's `extractJeanMcpBareToolName` (src/components/chat/tool-call-utils.ts):
+    /// the tool name without the prefix the agent gives Jean's MCP server
+    /// (`mcp__jean__x`, `mcp:jean:x`, `jean_x`), or nil for a tool of another server.
+    static func jeanMcpToolName(_ name: String) -> String? {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        for (prefix, separator) in [("mcp__", "__"), ("mcp:", ":")] where name.hasPrefix(prefix) {
+            let rest = name.dropFirst(prefix.count)
+            guard let sep = rest.range(of: separator), rest[..<sep.lowerBound].hasPrefix("jean") else { return nil }
+            let tool = rest[sep.upperBound...]
+            return tool.isEmpty ? nil : String(tool)
+        }
+        for prefix in ["jean-dev_", "jean_"] where name.hasPrefix(prefix) && name.count > prefix.count {
+            return String(name.dropFirst(prefix.count))
+        }
+        return nil
     }
 }
 
@@ -84,6 +107,8 @@ struct EventPayload: Decodable {
     let worktreeId: String?
     let waitingForPlan: Bool?
     let name: String?
+    /// The tool input of `chat:tool_use`. Only a secret request's label is read.
+    let input: ToolInput?
     let keys: [String]?
     let denials: [Denial]?
     let prNumber: Int?
@@ -106,8 +131,20 @@ struct EventPayload: Decodable {
 
     enum CodingKeys: String, CodingKey {
         case sessionId = "session_id", worktreeId = "worktree_id"
-        case waitingForPlan = "waiting_for_plan", name, keys, denials
+        case waitingForPlan = "waiting_for_plan", name, input, keys, denials
         case prNumber = "pr_number", state, reviewDecision = "review_decision", checkStatus = "check_status"
+    }
+
+    struct ToolInput: Decodable {
+        let label: String?
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let label = (try? c.decodeIfPresent(String.self, forKey: .label))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.label = label?.isEmpty == false ? label : nil
+        }
+
+        enum CodingKeys: String, CodingKey { case label }
     }
 
     /// `PermissionDenial` in Jean's chat/types.rs. Only a live request has an `rpc_id`.
@@ -146,6 +183,7 @@ struct EventPayload: Decodable {
         worktreeId = try? c.decodeIfPresent(String.self, forKey: .worktreeId)
         waitingForPlan = try? c.decodeIfPresent(Bool.self, forKey: .waitingForPlan)
         name = try? c.decodeIfPresent(String.self, forKey: .name)
+        input = try? c.decodeIfPresent(ToolInput.self, forKey: .input)
         keys = try? c.decodeIfPresent([String].self, forKey: .keys)
         prNumber = try? c.decodeIfPresent(Int.self, forKey: .prNumber)
         state = try? c.decodeIfPresent(String.self, forKey: .state)

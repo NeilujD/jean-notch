@@ -564,7 +564,8 @@ public final class SessionStore {
         case .permissionRequest(let ref, let requests) where answersPermissions:
             let rpcIds = Set(requests.map(\.rpcId))
             permissions[ref.sessionId] = (permissions[ref.sessionId] ?? []).filter { !rpcIds.contains($0.rpcId) } + requests
-        case .sending(let ref), .done(let ref, _), .failed(let ref), .cancelled(let ref), .toolUse(let ref, _):
+        case .sending(let ref), .done(let ref, _), .failed(let ref), .cancelled(let ref), .toolUse(let ref, _),
+             .secretRequest(let ref, _):
             permissions[ref.sessionId] = nil
         default:
             break

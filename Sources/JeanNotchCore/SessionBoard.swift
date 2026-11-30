@@ -23,6 +23,8 @@ public struct SessionState: Equatable, Sendable, Identifiable {
     /// The wait comes from a question in the last message's text (`markAsking`).
     /// Jean's snapshot has no flag for it, so `load` must keep it.
     var asksInText = false
+    /// What a `.waiting(.secret)` session asks for, from `request_secret`'s `input.label`.
+    public internal(set) var secretLabel: String?
 
     /// Lower is more urgent; nil means hidden.
     public var urgency: Int? {
@@ -96,11 +98,14 @@ public struct SessionBoard: Equatable, Sendable {
                 if let old = sessions[dto.id] {
                     state.unread = old.unread
                     let snapshotIsQuiet = state.status == .idle || state.status == .failed || state.status == .done
-                    if old.changedAt >= requestedAt || (old.asksInText && snapshotIsQuiet) {
+                    // Jean's snapshot has no flag for a secret request: the run just completed.
+                    let waitsForSecret = old.status == .waiting(.secret) && old.unread
+                    if old.changedAt >= requestedAt || ((old.asksInText || waitsForSecret) && snapshotIsQuiet) {
                         state.status = old.status
                         state.changedAt = old.changedAt
                         state.pendingWait = old.pendingWait
                         state.asksInText = old.asksInText
+                        state.secretLabel = old.secretLabel
                     } else if old.status == state.status {
                         state.changedAt = old.changedAt
                     }
@@ -138,7 +143,8 @@ public struct SessionBoard: Equatable, Sendable {
         case .unreadChanged, .terminalStarted, .terminalStopped:
             return ApplyResult()
         case .sending(let r), .done(let r, _), .failed(let r), .cancelled(let r),
-             .permissionDenied(let r), .permissionRequest(let r, _), .approvalRequest(let r, _), .toolUse(let r, _):
+             .permissionDenied(let r), .permissionRequest(let r, _), .approvalRequest(let r, _), .toolUse(let r, _),
+             .secretRequest(let r, _):
             ref = r
         }
 
@@ -188,11 +194,17 @@ public struct SessionBoard: Equatable, Sendable {
                 // A tool ran: any mid-run approval was answered.
                 state.status = .running
             }
+        case .secretRequest(_, let label):
+            // Like a blocking tool: the wait survives the `chat:done` that ends the run.
+            state.status = .waiting(.secret)
+            state.pendingWait = .secret
+            state.secretLabel = label
         case .structureChanged, .unreadChanged, .resync, .prStatus, .terminalStarted, .terminalStopped:
             break
         }
 
         if state.status != .waiting(.question) { state.asksInText = false }
+        if state.status != .waiting(.secret) { state.secretLabel = nil }
         if state.status != before || runEnded {
             state.changedAt = now
             switch state.status {
@@ -267,13 +279,22 @@ public struct SessionBoard: Equatable, Sendable {
     /// `requestedAt` keeps its flag: the event raced the request.
     public mutating func loadUnread(_ ids: Set<String>, requestedAt: Date) {
         for (id, state) in sessions where state.changedAt < requestedAt {
-            sessions[id]?.unread = ids.contains(id)
+            setUnread(id, ids.contains(id))
         }
     }
 
     /// Clears the flag before Jean confirms: a row click or Mark All Read asks Jean to do the same.
     public mutating func markRead(_ ids: some Sequence<String>) {
-        for id in ids { sessions[id]?.unread = false }
+        for id in ids { setUnread(id, false) }
+    }
+
+    /// Jean asks for the secret in its window, so once the user opened the session the wait is over.
+    private mutating func setUnread(_ id: String, _ unread: Bool) {
+        sessions[id]?.unread = unread
+        if !unread, sessions[id]?.status == .waiting(.secret), sessions[id]?.pendingWait == nil {
+            sessions[id]?.status = .done
+            sessions[id]?.secretLabel = nil
+        }
     }
 
     public var unreadIds: Set<String> {

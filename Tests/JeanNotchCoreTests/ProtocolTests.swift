@@ -208,3 +208,25 @@ private func usage(_ json: String) throws -> ProviderUsage {
         CachedWorktreePr(id: "w2", prNumber: nil, cachedPrStatus: nil, cachedCheckStatus: nil),
     ])
 }
+
+@Test func parsesJeanSecretRequestWithItsLabel() throws {
+    let message = try parse(#"{"type":"event","event":"chat:tool_use","payload":{"session_id":"s1","worktree_id":"w1","id":"t1","name":"mcp__jean__request_secret","input":{"label":" OpenAI API key ","reason":"Call the API","multiline":false}}}"#)
+    #expect(message == .event(.secretRequest(ref, label: "OpenAI API key")))
+    let unlabeled = try parse(#"{"type":"event","event":"chat:tool_use","payload":{"session_id":"s1","worktree_id":"w1","id":"t1","name":"mcp__jean__request_secret","input":{"label":7}}}"#)
+    #expect(unlabeled == .event(.secretRequest(ref, label: nil)))
+}
+
+@Test func onlyJeanRequestSecretIsASecretRequest() {
+    for name in ["mcp__jean__request_secret", "mcp__jean-dev__request_secret", "mcp:jean:request_secret", "jean_request_secret"] {
+        #expect(JeanEvent.jeanMcpToolName(name) == "request_secret", "\(name)")
+    }
+    for name in ["mcp__jean__get_secret", "mcp__jean__list_secrets", "mcp__other__request_secret",
+                 "request_secret", "mcp__jean__", "jean_"] {
+        #expect(JeanEvent.jeanMcpToolName(name) != "request_secret", "\(name)")
+    }
+}
+
+@Test func otherSecretToolsStayToolUses() throws {
+    let message = try parse(#"{"type":"event","event":"chat:tool_use","payload":{"session_id":"s1","worktree_id":"w1","id":"t1","name":"mcp__jean__get_secret","input":{"label":"x"}}}"#)
+    #expect(message == .event(.toolUse(ref, name: "mcp__jean__get_secret")))
+}

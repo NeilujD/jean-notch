@@ -367,3 +367,56 @@ private func unreadResponse(_ ids: String...) -> Data {
     #expect(board.apply(.done(ref("s"), waitingForPlan: false), now: t0.addingTimeInterval(2)).alert?.status == .done)
     #expect(board.sessions["s"]?.unread == true)
 }
+
+@Test func secretRequestWaitsThroughDone() throws {
+    var board = try board("s")
+    _ = board.apply(.sending(ref("s")), now: t0)
+    let ask = board.apply(.secretRequest(ref("s"), label: "OpenAI API key"), now: t0)
+    // A waiting alert: the waiting sound, not the done sound.
+    #expect(ask.alert?.status == .waiting(.secret))
+    #expect(board.apply(.done(ref("s"), waitingForPlan: false), now: t0).alert == nil)
+    #expect(board.sessions["s"]?.status == .waiting(.secret))
+    #expect(board.sessions["s"]?.secretLabel == "OpenAI API key")
+    #expect(board.mostUrgent == .waiting)
+}
+
+@Test func nextRunEndsSecretWait() throws {
+    var board = try board("s")
+    _ = board.apply(.secretRequest(ref("s"), label: "Token"), now: t0)
+    _ = board.apply(.done(ref("s"), waitingForPlan: false), now: t0)
+    _ = board.apply(.sending(ref("s")), now: t0)
+    #expect(board.sessions["s"]?.status == .running)
+    #expect(board.sessions["s"]?.secretLabel == nil)
+}
+
+@Test func readingEndsSecretWait() throws {
+    var board = try board("a", "b")
+    for id in ["a", "b"] {
+        _ = board.apply(.secretRequest(ref(id), label: "Token"), now: t0)
+        _ = board.apply(.done(ref(id), waitingForPlan: false), now: t0)
+    }
+    board.markRead(["a"])
+    #expect(board.sessions["a"]?.status == .done)
+    #expect(board.sessions["a"]?.secretLabel == nil)
+    board.loadUnread([], requestedAt: t0.addingTimeInterval(1))
+    #expect(board.sessions["b"]?.status == .done)
+}
+
+@Test func readMidRunDoesNotEndSecretWaitEarly() throws {
+    var board = try board("s")
+    _ = board.apply(.secretRequest(ref("s"), label: "Token"), now: t0)
+    board.markRead(["s"])
+    // The run has not ended yet: done keeps the wait and plays no second alert.
+    #expect(board.apply(.done(ref("s"), waitingForPlan: false), now: t0).alert == nil)
+    #expect(board.sessions["s"]?.status == .waiting(.secret))
+}
+
+@Test func snapshotKeepsUnreadSecretWait() throws {
+    var board = try board("s")
+    _ = board.apply(.secretRequest(ref("s"), label: "Token"), now: t0)
+    _ = board.apply(.done(ref("s"), waitingForPlan: false), now: t0)
+    // Jean's snapshot only says the run completed.
+    board.load(try snapshot([("s", #","last_run_status":"completed""#)]), requestedAt: t0.addingTimeInterval(1))
+    #expect(board.sessions["s"]?.status == .waiting(.secret))
+    #expect(board.sessions["s"]?.secretLabel == "Token")
+}
