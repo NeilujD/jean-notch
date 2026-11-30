@@ -90,17 +90,23 @@ Jean's built-in WebSocket server, unless you turn on an [experimental feature](#
     <em>Options picked: <strong>Send</strong> turns orange when every question has an answer.</em>
   </p>
 
-  - JeanNotch finds the same questions that Jean shows as buttons: a "Reply with a number:"
-    line next to a numbered list of 2 to 8 options, in the last message of the session. Jean's
-    prompt asks every agent for this form. A Claude `AskUserQuestion` tool call also gets a
+  - JeanNotch finds the same questions that Jean shows as buttons: a reply cue ("Reply with a
+    number:", "Reply with one option.", "Reply with one or more numbers:", "Reply with any
+    options.") next to a numbered list of 2 to 8 options, in the last message of the session.
+    Jean's prompt asks every agent for this form. One message can ask several questions: the
+    card shows them all. A cue with "one or more", "any", "numbers" or "options" gets check
+    boxes; the others get radio buttons. A Claude `AskUserQuestion` tool call also gets a
     card, with check boxes for a question that takes several answers. Claude has that tool
     only in Supervised mode, or in Full access mode with Chrome on (Jean then gives Claude a
     permission tool, and the Claude CLI shows the question tool only with one).
   - The session row changes from "Done" to "Question". It stays in the list until the next run
     of the session starts, or until you turn the feature off.
   - The card needs two clicks (pick, then send), because the notch can open under your pointer.
+    For an `AskUserQuestion` call, **Send** needs an answer to every question. For questions
+    asked as text, one answer is enough, as in Jean: the others are sent as "No answer".
   - JeanNotch sends your answer as a chat message. For a question asked as text, the message is
-    the same as the one that Jean's button sends (for example "2. Blue"). Jean starts the next
+    the same as the one that Jean's buttons send (for example "2. Blue", or each question
+    followed by its picks when the message asks several). Jean starts the next
     run with the model and mode that the session has.
   - JeanNotch sends the same MCP servers as Jean's window: the session's list, else the
     project's, else your default list, plus servers that Jean has not seen before. It also

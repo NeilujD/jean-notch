@@ -6,7 +6,7 @@ public struct PendingQuestion: Equatable, Sendable {
     enum Form: Equatable, Sendable {
         /// A Claude `AskUserQuestion` tool call.
         case tool
-        /// Text with a "Reply with a number:" list, which Jean shows as buttons.
+        /// Text with "Reply with a number:" lists, which Jean shows as buttons.
         case text
     }
 
@@ -39,9 +39,9 @@ public struct PendingQuestion: Equatable, Sendable {
             case question, multiSelect, multiple, options
         }
 
-        init(question: String, options: [Option]) {
+        init(question: String, multiSelect: Bool = false, options: [Option]) {
             self.question = question
-            self.multiSelect = false
+            self.multiSelect = multiSelect
             self.options = options
         }
 
@@ -55,19 +55,32 @@ public struct PendingQuestion: Equatable, Sendable {
         }
     }
 
-    /// True when every question has at least one picked option.
+    /// True when the picks can be sent. A tool question needs a pick in every question.
+    /// Questions asked as text need one pick in any question, as Jean's Accept button does
+    /// (`InlineQuestionOptions.tsx`): the others are sent as not answered.
     public func isAnswered(by picks: Picks) -> Bool {
-        questions.indices.allSatisfy { picks[$0]?.isEmpty == false }
+        switch form {
+        case .tool: questions.indices.allSatisfy { picks[$0]?.isEmpty == false }
+        case .text: questions.indices.contains { picks[$0]?.isEmpty == false }
+        }
     }
 
-    /// The message in the format of Jean's own UI: `inlineQuestionAnswer`
-    /// (src/components/chat/inline-question-utils.ts) for a question asked as text,
+    /// The message in the format of Jean's own UI: `inlineQuestionsAnswer`
+    /// (src/components/chat/inline-question-utils.ts) for questions asked as text,
     /// `formatAnswersAsNaturalLanguage` (src/services/chat.ts) for a tool question.
-    /// Jean lists picked options in click order; this lists them in option order.
+    /// For a tool question Jean lists picked options in click order; this lists them in option order.
     public func answerText(for picks: Picks) -> String {
-        if form == .text, let pick = picks[0]?.min(), let options = questions.first?.options,
-           options.indices.contains(pick) {
-            return "\(pick + 1). \(options[pick].label)"
+        if form == .text {
+            let answers = questions.enumerated().map { index, question in
+                (picks[index] ?? []).sorted()
+                    .filter(question.options.indices.contains)
+                    .map { "\($0 + 1). \(question.options[$0].label)" }
+                    .joined(separator: "\n")
+            }
+            guard questions.count > 1 else { return answers.first ?? "" }
+            return zip(questions, answers)
+                .map { "\($0.question)\n\($1.isEmpty ? "No answer" : $1)" }
+                .joined(separator: "\n\n")
         }
         let parts: [String] = questions.enumerated().compactMap { index, question in
             let labels = (picks[index] ?? []).sorted()
@@ -212,52 +225,94 @@ public struct SessionDetail: Decodable, Sendable {
                 form: .tool
             )
         }
-        guard let asked = InlineQuestion(last.content) else { return nil }
+        guard let asked = InlineQuestions(last.content) else { return nil }
         return PendingQuestion(
             id: last.id,
             situation: PendingQuestion.situation(from: asked.rest),
-            questions: [.init(question: asked.question, options: asked.options.map { .init(label: $0) })],
+            questions: asked.questions,
             form: .text
         )
     }
 }
 
-// MARK: - Question asked as text
+// MARK: - Questions asked as text
 
-/// A question asked as text: a "Reply with a number:" line next to a numbered list of
-/// 2 to 8 options. Uses the last such list. Jean's prompt asks every backend for this form
-/// when it has no question tool.
-/// Port of `parseInlineNumberedQuestion` in Jean's src/components/chat/inline-question-utils.ts,
+/// Questions asked as text: each one a question line, a reply cue ("Reply with a number:" or
+/// "Reply with one or more numbers:") and a numbered list of 2 to 8 options. Jean's prompt asks
+/// every backend for this form when it has no question tool.
+/// Port of `parseInlineQuestions` in Jean's src/components/chat/inline-question-utils.ts (v1.0.19),
 /// so the notch shows a question exactly when Jean shows buttons.
-struct InlineQuestion: Equatable {
-    /// The last line before the list, without the cue.
-    let question: String
-    let options: [String]
-    /// The text without the question, the cue and the list.
+struct InlineQuestions {
+    let questions: [PendingQuestion.Question]
+    /// The text without the questions, the cues and the lists.
     let rest: String
 
-    private static let cue = #"(?i)\breply with (?:a|the|one) (?:number|option)\b[^.:?!\n]*[.:]?"#
+    private static let cue = #"(?i)\breply with (?:a|the|one|one or more|any) (?:numbers?|options?)\b[^.:?!\n]*[.:]?"#
+    /// Tested on the cue only: a cue that takes several picks.
+    private static let multipleCue = #"(?i)\breply with (?:one or more|any) |\b(?:numbers|options)\b"#
 
     private struct NumberedList {
         var start: Int
         var end: Int
         var options: [String] = []
+        /// The line with the cue.
+        var cue = -1
     }
 
     init?(_ text: String) {
         let lines = text.components(separatedBy: "\n")
-        var found: NumberedList?
+        let lists = Self.cuedLists(lines)
+        guard !lists.isEmpty else { return nil }
+
+        // Only the first cue of a line, as Jean does.
+        func withoutCue(_ line: String) -> String {
+            var line = line
+            if let cue = line.range(of: Self.cue, options: .regularExpression) { line.removeSubrange(cue) }
+            return line.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+        }
+
+        var removed = Set<Int>()
+        var questions: [PendingQuestion.Question] = []
+        var previousEnd = -1
+        for list in lists {
+            guard list.options.count <= 8, Set(list.options).count == list.options.count else { return nil }
+            // The question is the last non-blank line before the list and after the previous one.
+            let questionIndex = (0..<list.start)
+                .last { $0 > previousEnd && !Self.plain(withoutCue(lines[$0])).isEmpty }
+            if let questionIndex { removed.insert(questionIndex) }
+            removed.formUnion(list.start...list.end)
+            let asked = questionIndex.map { Self.plain(withoutCue(lines[$0])) } ?? ""
+            let cue = lines[list.cue].range(of: Self.cue, options: .regularExpression).map { String(lines[list.cue][$0]) } ?? ""
+            questions.append(.init(
+                question: asked.isEmpty ? "Choose an option" : asked,
+                multiSelect: cue.range(of: Self.multipleCue, options: .regularExpression) != nil,
+                options: list.options.map { .init(label: $0) }
+            ))
+            previousEnd = max(list.end, list.cue)
+        }
+        self.questions = questions
+        rest = lines.enumerated()
+            .filter { !removed.contains($0.offset) }
+            .map { withoutCue($0.element) }
+            .joined(separator: "\n")
+            .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Numbered lists of 2 or more items with a reply cue on the nearest line before or after.
+    private static func cuedLists(_ lines: [String]) -> [NumberedList] {
+        var found: [NumberedList] = []
         var current: NumberedList?
 
         func isBlank(_ line: String) -> Bool { line.allSatisfy(\.isWhitespace) }
-        func hasCue(_ index: Int?) -> Bool {
-            index.map { lines[$0].range(of: Self.cue, options: .regularExpression) != nil } ?? false
-        }
+        func hasCue(_ index: Int) -> Bool { lines[index].range(of: cue, options: .regularExpression) != nil }
         func closeList() {
-            guard let list = current, list.options.count >= 2 else { return }
+            guard var list = current, list.options.count >= 2 else { return }
             let before = lines[..<list.start].lastIndex { !isBlank($0) }
             let after = lines[(list.end + 1)...].firstIndex { !isBlank($0) }
-            if hasCue(before) || hasCue(after) { found = list }
+            guard let cue = [before, after].compactMap({ $0 }).first(where: hasCue) else { return }
+            list.cue = cue
+            found.append(list)
         }
 
         for (index, line) in lines.enumerated() {
@@ -275,7 +330,7 @@ struct InlineQuestion: Equatable {
                 current = NumberedList(start: index, end: index)
             }
             if let list = current, number == list.options.count + 1 {
-                current?.options.append(Self.plain(String(item.2)))
+                current?.options.append(plain(String(item.2)))
                 current?.end = index
             } else {
                 closeList()
@@ -283,26 +338,7 @@ struct InlineQuestion: Equatable {
             }
         }
         closeList()
-
-        guard let list = found, list.options.count <= 8, Set(list.options).count == list.options.count else {
-            return nil
-        }
-        // Only the first cue of a line, as Jean does.
-        func withoutCue(_ line: String) -> String {
-            var line = line
-            if let cue = line.range(of: Self.cue, options: .regularExpression) { line.removeSubrange(cue) }
-            return line.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
-        }
-        let questionIndex = lines[..<list.start].lastIndex { !Self.plain(withoutCue($0)).isEmpty }
-        let asked = questionIndex.map { Self.plain(withoutCue(lines[$0])) } ?? ""
-        question = asked.isEmpty ? "Choose an option" : asked
-        options = list.options
-        rest = lines.enumerated()
-            .filter { $0.offset != questionIndex && !(list.start...list.end).contains($0.offset) }
-            .map { withoutCue($0.element) }
-            .joined(separator: "\n")
-            .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return found
     }
 
     /// Text without bold, code and heading marks, and with each link as its label.
