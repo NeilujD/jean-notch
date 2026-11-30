@@ -37,6 +37,11 @@ Jean's built-in WebSocket server, unless you turn on an [experimental feature](#
   moves when a run finishes. Over the limit, the count turns orange with a ⚠ icon. The
   default limit is 10 million. Change it in the menu (**Token Warning**), or set any value with
   `defaults write build.jean.notch tokenWarning -int 3000000` (0 turns it off).
+- **Secret:** when a session asks for a secret with Jean MCP's `request_secret` tool, its row
+  shows an orange "Secret" with what it asks for, for example "Secret  my-session  OpenAI API key",
+  and the alert plays the waiting sound. The notch has no form for it: click the row and type
+  the secret in Jean. The row stays until you open the session or its next run starts.
+  JeanNotch never reads or shows a secret value.
 - **Alert:** when a session starts waiting, finishes, or fails, the notch expands and plays a
   soft system sound (mute it in the menu). Bringing Jean to the front does not mark sessions read.
 - **Click a row:** brings Jean to the front and asks it to select that session. This marks the
@@ -234,6 +239,12 @@ swift test             # reducer and protocol tests
 scripts/bundle.sh      # release build → build/JeanNotch.app (ad-hoc signed)
 open build/JeanNotch.app
 ```
+
+In Jean, the **Run** button uses `jean.json`: `scripts/dev.sh` runs the tests, builds the app
+and runs it in the foreground (**Stop** quits it). It first quits every other JeanNotch, because
+only one can hold the notch, and opens `/Applications/JeanNotch.app` again when it ends.
+`scripts/dev.sh test` runs only the tests; `scripts/dev.sh run` skips them. New worktrees
+run `swift build` as their setup script.
 
 If `swift test` fails with `plugin for module 'TestingMacros' not found` or
 `no such module 'Testing'`, your Command Line Tools do not give Swift Testing to SwiftPM
