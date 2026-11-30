@@ -40,15 +40,27 @@ public struct ProviderUsage: Decodable, Equatable, Sendable {
     public struct Limit: Equatable, Sendable {
         public let label: String
         public let window: UsageWindow
+        /// Window length, for the burn pace. Nil when unknown.
+        public let windowSeconds: UInt64?
+
+        /// When this limit reaches 100% at the current pace, if that comes before the reset.
+        public func limitAt(now: Date) -> Date? {
+            UsagePace(usedPercent: window.usedPercent, resetsAt: window.resetsAt, windowSeconds: windowSeconds, now: now)?
+                .limitAt
+        }
     }
 
     /// Claude's session window is 5 hours; Codex and Grok send the length.
     public func limits(for provider: UsageProvider) -> [Limit] {
-        let sessionLabel = session?.limitWindowSeconds.map(Self.length) ?? (provider == .claude ? "5h" : "session")
+        let sessionSeconds = session?.limitWindowSeconds ?? (provider == .claude ? 5 * UsagePace.hourSeconds : nil)
+        let sessionLabel = sessionSeconds.map(Self.length) ?? "session"
+        func weekLimit(_ label: String, _ window: UsageWindow) -> Limit {
+            Limit(label: label, window: window, windowSeconds: window.limitWindowSeconds ?? UsagePace.weekSeconds)
+        }
         return [
-            session.map { Limit(label: sessionLabel, window: $0) },
-            weekly.map { Limit(label: "week", window: $0) },
-            sonnetWeekly.map { Limit(label: "Sonnet week", window: $0) },
+            session.map { Limit(label: sessionLabel, window: $0, windowSeconds: sessionSeconds) },
+            weekly.map { weekLimit("week", $0) },
+            sonnetWeekly.map { weekLimit("Sonnet week", $0) },
         ].compactMap { $0 }
     }
 

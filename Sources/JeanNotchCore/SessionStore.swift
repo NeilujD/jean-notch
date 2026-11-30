@@ -15,8 +15,8 @@ public enum ConnectionState: Equatable, Sendable {
 public final class SessionStore {
     public private(set) var board = SessionBoard()
     public private(set) var connection = ConnectionState.connecting
-    /// Token usage of the sessions the notch shows, by session id.
-    public private(set) var tokens: [String: TokenUsage] = [:]
+    /// Token usage (session total and last run) of the sessions the notch shows, by session id.
+    public private(set) var tokens: [String: SessionDebugInfo] = [:]
     /// Plan limits of the providers that answered (a provider you are not logged in to errors).
     public private(set) var usage: [UsageProvider: ProviderUsage] = [:]
     /// Ports of the run environments (dev servers) that run in Jean, in all worktrees.
@@ -238,8 +238,8 @@ public final class SessionStore {
                 ])
                 let info = try ServerMessage.decodeData(SessionDebugInfo.self, from: raw)
                 guard !Task.isCancelled else { return }
-                self?.tokens[sessionId] = info.totalUsage
-                storeLog.debug("Tokens \(sessionId, privacy: .public): \(info.totalUsage.total)")
+                self?.tokens[sessionId] = info
+                storeLog.debug("Tokens \(sessionId, privacy: .public): \(info.totalUsage.total), context \(info.latestUsage?.context ?? 0)")
             } catch {
                 storeLog.error("get_session_debug_info failed: \(String(describing: error), privacy: .public)")
             }
