@@ -126,7 +126,10 @@ Jean's built-in WebSocket server, unless you turn on an [experimental feature](#
     and the same run goes on: no new message. It then saves your answer in the session, so
     Jean shows which options you picked. The card goes away when the run goes on or ends,
     also when you answer in Jean. If Jean refuses the answer, the card stays with the error.
-    An OpenCode question asked before JeanNotch started has no card.
+    An OpenCode question asked before JeanNotch started has no card. When the run ends, Jean
+    saves the session as waiting on a question (it does so for every run with an OpenCode
+    question, also an answered one), so the row shows "Question" again, without a card, until
+    you open the session in Jean or mark it read.
   - Codex question tools have no card yet.
   - While this is on, JeanNotch reads the last run of each session that ends a run
     (`get_session`). When you click **Send**, it also reads the project and preference
