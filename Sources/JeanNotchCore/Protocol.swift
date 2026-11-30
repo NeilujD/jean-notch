@@ -368,8 +368,8 @@ public enum UnreadSessions {
 
 // MARK: - get_session_debug_info
 
-/// A session's token usage summed over all its runs (`SessionDebugInfo.total_usage`).
-/// Jean writes a run's usage when the run ends, so the count moves on `chat:done`.
+/// Token usage of one run, or summed over a session's runs.
+/// Jean writes a run's usage when the run ends, so the counts move on `chat:done`.
 public struct TokenUsage: Decodable, Equatable, Sendable {
     public let inputTokens: UInt64
     public let outputTokens: UInt64
@@ -388,6 +388,12 @@ public struct TokenUsage: Decodable, Equatable, Sendable {
         inputTokens + outputTokens + cacheReadInputTokens + cacheCreationInputTokens
     }
 
+    /// Prompt size of a run: fresh input plus cache reads and writes, so what fills the
+    /// model's context window (Jean's `contextTokenCount`).
+    public var context: UInt64 {
+        inputTokens + cacheReadInputTokens + cacheCreationInputTokens
+    }
+
     /// "950", "12k", "3.2M", "42M".
     public static func format(_ tokens: UInt64) -> String {
         func short(_ value: Double, _ unit: String) -> String {
@@ -402,5 +408,25 @@ public struct TokenUsage: Decodable, Equatable, Sendable {
 }
 
 public struct SessionDebugInfo: Decodable, Equatable, Sendable {
+    /// Summed over all runs (`total_usage`).
     public let totalUsage: TokenUsage
+    /// The last run that reported usage, as Jean's `Session.latest_usage`.
+    /// `run_log_files` lists the runs in order, so no extra call is needed.
+    public let latestUsage: TokenUsage?
+
+    public init(totalUsage: TokenUsage, latestUsage: TokenUsage? = nil) {
+        self.totalUsage = totalUsage
+        self.latestUsage = latestUsage
+    }
+
+    enum CodingKeys: String, CodingKey { case totalUsage, runLogFiles }
+
+    private struct RunLogFile: Decodable { let usage: TokenUsage? }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        totalUsage = try c.decode(TokenUsage.self, forKey: .totalUsage)
+        let runs = try c.decodeIfPresent([RunLogFile].self, forKey: .runLogFiles) ?? []
+        latestUsage = runs.last { $0.usage != nil }?.usage
+    }
 }

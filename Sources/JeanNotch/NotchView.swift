@@ -255,7 +255,7 @@ struct NotchView: View {
 
 private struct SessionRow: View {
     let session: SessionState
-    let tokens: TokenUsage?
+    let tokens: SessionDebugInfo?
     let tokenLimit: Int
     let now: Date
     let panel: PanelState
@@ -281,8 +281,9 @@ private struct SessionRow: View {
                 }
                 Spacer(minLength: 4)
                 HStack(spacing: 8) {
-                    if let tokens, tokens.total > 0 {
-                        TokenCount(total: tokens.total, limit: tokenLimit)
+                    if let tokens, tokens.totalUsage.total > 0 {
+                        TokenCount(
+                            total: tokens.totalUsage.total, context: tokens.latestUsage?.context ?? 0, limit: tokenLimit)
                     }
                     Text(Self.age(from: session.changedAt, to: now))
                         .font(.system(size: 10).monospacedDigit())
@@ -624,28 +625,53 @@ private struct LimitLabel: View {
             if let resetsAt = limit.window.resetsAt {
                 Text("· \(ProviderUsage.timeLeft(until: resetsAt, now: now))").opacity(0.7)
             }
+            // Burn pace: shown only when the limit is hit before the reset.
+            if let limitAt = limit.limitAt(now: now) {
+                Text("→ 100% at \(Self.clock(limitAt, now: now))").foregroundStyle(.orange)
+                    .accessibilityLabel("Reaches 100% at \(Self.clock(limitAt, now: now)) at this pace")
+            }
         }
         .font(.system(size: 10).monospacedDigit())
         .foregroundStyle(over ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
     }
+
+    /// "16:20" today, "Fri 16:20" on another day (weekly limits).
+    private static func clock(_ date: Date, now: Date) -> String {
+        Calendar.current.isDate(date, inSameDayAs: now)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+    }
 }
 
+/// "ctx 142k · 3.2M": the last run's context size, then the session total.
+/// Only the total turns orange over the Token Warning limit.
 private struct TokenCount: View {
     let total: UInt64
+    /// 0 when no run reported usage.
+    let context: UInt64
     let limit: Int
 
     private var over: Bool { limit > 0 && total > UInt64(limit) }
 
     var body: some View {
         HStack(spacing: 2) {
+            if context > 0 {
+                Text("ctx \(TokenUsage.format(context)) ·").foregroundStyle(.secondary)
+            }
             if over {
                 Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 8))
             }
-            Text(TokenUsage.format(total)).font(.system(size: 10).monospacedDigit())
+            Text(TokenUsage.format(total))
         }
+        .font(.system(size: 10).monospacedDigit())
         .foregroundStyle(over ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(over ? "\(total) tokens, over the warning limit" : "\(total) tokens")
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        let context = context > 0 ? "context \(context) tokens, " : ""
+        return over ? "\(context)\(total) tokens, over the warning limit" : "\(context)\(total) tokens"
     }
 }
 

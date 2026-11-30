@@ -37,6 +37,10 @@ Jean's built-in WebSocket server, unless you turn on an [experimental feature](#
   moves when a run finishes. Over the limit, the count turns orange with a ⚠ icon. The
   default limit is 10 million. Change it in the menu (**Token Warning**), or set any value with
   `defaults write build.jean.notch tokenWarning -int 3000000` (0 turns it off).
+- **Context size:** before the total, each row shows the context size of the session's last
+  run, for example "ctx 142k · 3.2M". It is that run's input plus cache reads and writes (what
+  filled the model's context window), as in Jean's Details menu. It moves when a run ends,
+  and does not show until a run reports usage. The Token Warning applies only to the total.
 - **Secret:** when a session asks for a secret with Jean MCP's `request_secret` tool, its row
   shows an orange "Secret" with what it asks for, for example "Secret  my-session  OpenAI API key",
   and the alert plays the waiting sound. The notch has no form for it: click the row and type
@@ -55,6 +59,12 @@ Jean's built-in WebSocket server, unless you turn on an [experimental feature](#
   limit is over 80%, the collapsed notch shows an orange ⚠. Change the limit in the menu
   (**Usage Warning**) or with `defaults write build.jean.notch usageWarning -int 90`
   (0 turns it off). Jean's other agents (OpenCode, Cursor, Pi, and so on) give no usage data.
+- **Burn pace:** when a limit will reach 100% before its reset at the average rate since its
+  window started, its usage shows the time in orange, for example
+  "Claude  5h 62% · 4h55 → 100% at 16:20" (a weekday is added when it is not today). Like Jean,
+  the notch does not project in the first 5% of a window. The Claude session window is 5 hours
+  and weekly windows are 1 week; Codex and Grok send their window length. The collapsed ⚠
+  still follows only the Usage Warning limit.
 - **Dev servers:** when Jean runs dev servers (Run environments), a "▶ Dev" line above the
   plan usage lists them, for example "web :5173 · api-gateway :8000". Each name is the
   worktree (or the project, for a base session) and the port. Click one to open its URL in
