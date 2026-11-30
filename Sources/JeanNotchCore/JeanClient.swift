@@ -74,8 +74,11 @@ public actor JeanClient {
             failPending(ClientError.notConnected)
         }
 
+        // Jean sends a heartbeat right after the handshake. Wait for a frame, not a pong:
+        // URLSession delivers a pong only after the frames before it are received.
+        let first: URLSessionWebSocketTask.Message
         do {
-            try await ping(task)
+            first = try await task.receive()
         } catch {
             let status = (task.response as? HTTPURLResponse)?.statusCode
             if status == 401 || status == 403 {
@@ -88,6 +91,7 @@ public actor JeanClient {
         onOpen()
         lastInbound = Date()
         continuation.yield(.connected)
+        handle(first)
 
         let watchdog = Task { await self.watch(task) }
         defer { watchdog.cancel() }
@@ -113,14 +117,6 @@ public actor JeanClient {
                 return
             }
             task.sendPing { _ in }
-        }
-    }
-
-    private func ping(_ task: URLSessionWebSocketTask) async throws {
-        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-            task.sendPing { error in
-                if let error { c.resume(throwing: error) } else { c.resume() }
-            }
         }
     }
 
