@@ -374,11 +374,8 @@ private struct QuestionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !pending.situation.isEmpty {
-                Text(Self.inlineMarkdown(pending.situation))
-                    .font(.system(size: 10))
+                MarkdownScroll(text: pending.situation, maxHeight: 200, startAtEnd: true)
                     .foregroundStyle(.secondary)
-                    .lineLimit(8)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(Array(pending.questions.enumerated()), id: \.offset) { index, question in
                 VStack(alignment: .leading, spacing: 3) {
@@ -416,17 +413,6 @@ private struct QuestionCard: View {
         .foregroundStyle(.white)
         .padding(.bottom, 2)
     }
-
-    /// Bold, italic and code only. Links are removed: the text comes from a model, and a
-    /// link in the notch must not open on a click.
-    static func inlineMarkdown(_ text: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        guard var styled = try? AttributedString(markdown: text, options: options) else {
-            return AttributedString(text)
-        }
-        styled.link = nil
-        return styled
-    }
 }
 
 /// Experimental: the plan a session waits on, in a scroll area, with one Approve button
@@ -439,20 +425,7 @@ private struct PlanCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(Self.lines(plan.text).enumerated()), id: \.offset) { _, line in
-                        line
-                    }
-                }
-                .padding(8)
-                .padding(.bottom, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxHeight: 180)
-            .mask(LinearGradient(stops: [.init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
-                                 startPoint: .top, endPoint: .bottom))
-            .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.05)))
+            MarkdownScroll(text: plan.text)
             HStack(spacing: 6) {
                 Text(failure ?? "Experimental · Full access and edits: open Jean")
                     .font(.system(size: 9))
@@ -473,34 +446,6 @@ private struct PlanCard: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(.white.opacity(0.07)))
         .foregroundStyle(.white)
         .padding(.bottom, 2)
-    }
-
-    /// Markdown blocks as lines: headings in bold, list items with a bullet, code fences dropped.
-    static func lines(_ markdown: String) -> [AnyView] {
-        markdown.components(separatedBy: "\n").compactMap { raw in
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.isEmpty || line.hasPrefix("```") { return nil }
-            if let heading = line.firstMatch(of: /^#{1,6}\s+(.+)/) {
-                return AnyView(Text(QuestionCard.inlineMarkdown(String(heading.1)))
-                    .font(.system(size: 11, weight: .semibold))
-                    .padding(.top, 2))
-            }
-            let indent = CGFloat(raw.prefix { $0 == " " }.count / 2) * 10
-            if let item = line.firstMatch(of: /^(?:[-*+]|\d+[.)])\s+(.+)/) {
-                let mark = line.first?.isNumber == true ? String(line.prefix { $0 != " " }) : "•"
-                return AnyView(HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(mark).foregroundStyle(.secondary)
-                    Text(QuestionCard.inlineMarkdown(String(item.1)))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .font(.system(size: 10))
-                .padding(.leading, indent))
-            }
-            return AnyView(Text(QuestionCard.inlineMarkdown(line))
-                .font(.system(size: 10))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, indent))
-        }
     }
 }
 
