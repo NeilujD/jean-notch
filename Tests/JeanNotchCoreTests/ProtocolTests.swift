@@ -85,6 +85,23 @@ private let ref = SessionRef(sessionId: "s1", worktreeId: "w1")
     let info = try ServerMessage.decodeData(SessionDebugInfo.self, from: raw)
     #expect(info.totalUsage == TokenUsage(input: 82, output: 22012, cacheRead: 3_109_257, cacheCreation: 98820))
     #expect(info.totalUsage.total == 3_230_171)
+    #expect(info.latestUsage == nil)
+}
+
+@Test func takesContextSizeFromTheLastRunWithUsage() throws {
+    let run = #"{"run_id":"%@","path":"/x","status":"completed","user_message_preview":"hi"%@}"#
+    let usage = #","usage":{"input_tokens":%d,"output_tokens":900,"cache_read_input_tokens":140000,"cache_creation_input_tokens":1500}"#
+    let runs = [
+        String(format: run, "a", String(format: usage, 10)),
+        String(format: run, "b", String(format: usage, 30)),
+        String(format: run, "c", ""), // still running: no usage yet
+    ].joined(separator: ",")
+    let raw = Data(#"{"type":"response","id":"1","data":{"run_log_files":[\#(runs)],"total_usage":{"input_tokens":40,"output_tokens":1800,"cache_read_input_tokens":280000,"cache_creation_input_tokens":3000}}}"#.utf8)
+    let info = try ServerMessage.decodeData(SessionDebugInfo.self, from: raw)
+    #expect(info.latestUsage == TokenUsage(input: 30, output: 900, cacheRead: 140_000, cacheCreation: 1500))
+    // Context = input + cache reads + cache writes; output tokens are not in the prompt.
+    #expect(info.latestUsage?.context == 141_530)
+    #expect(TokenUsage.format(141_530) == "141k")
 }
 
 @Test func formatsTokenCountsCompactly() {
@@ -102,8 +119,8 @@ private func usage(_ json: String) throws -> ProviderUsage {
 @Test func decodesClaudeUsageWithFiveHourSession() throws {
     let claude = try usage(#"{"planType":"team","planTier":null,"session":{"usedPercent":1.0,"resetsAt":1795017600},"weekly":{"usedPercent":29.0,"resetsAt":1795485600},"sonnetWeekly":null,"extraUsageSpent":0,"extraUsageLimit":0,"fetchedAt":1794999902}"#)
     #expect(claude.limits(for: .claude) == [
-        .init(label: "5h", window: UsageWindow(usedPercent: 1, resetsAt: 1_795_017_600)),
-        .init(label: "week", window: UsageWindow(usedPercent: 29, resetsAt: 1_795_485_600)),
+        .init(label: "5h", window: UsageWindow(usedPercent: 1, resetsAt: 1_795_017_600), windowSeconds: 18_000),
+        .init(label: "week", window: UsageWindow(usedPercent: 29, resetsAt: 1_795_485_600), windowSeconds: 604_800),
     ])
     #expect(claude.peakPercent == 29)
 }
