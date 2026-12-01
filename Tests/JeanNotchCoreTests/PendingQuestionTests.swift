@@ -224,3 +224,23 @@ private let twoQuestions = [
     #expect(empty.answered == ["t1"])
     #expect(empty.submitted.keys.sorted() == ["t1"])
 }
+
+// MARK: - OpenCode questions
+
+@Test func openCodeAnswerArgsListPickedLabelsPerQuestion() {
+    let question = PendingQuestion(id: "call_1", situation: "", questions: [
+        .init(question: "Which color?", options: [.init(label: "Red"), .init(label: "Blue")]),
+        .init(question: "Which sizes?", multiSelect: true, options: [.init(label: "S"), .init(label: "M"), .init(label: "L")]),
+    ], form: .openCode)
+
+    #expect(!question.isAnswered(by: [0: [1]]))
+    #expect(question.isAnswered(by: [0: [1], 1: [2, 0]]))
+    #expect(question.openCodeAnswers(for: [0: [1], 1: [2, 0, 9]]) == [["Blue"], ["S", "L"]])
+
+    let args = question.openCodeAnswerArgs(for: [0: [0], 1: [1]], worktreeId: "w1", worktreePath: "/tmp/p")
+    #expect(Set(args.keys) == ["worktreeId", "worktreePath", "toolCallId", "answers"])
+    #expect(args["worktreeId"] as? String == "w1")
+    #expect(args["worktreePath"] as? String == "/tmp/p")
+    #expect(args["toolCallId"] as? String == "call_1")
+    #expect(args["answers"] as? [[String]] == [["Red"], ["M"]])
+}

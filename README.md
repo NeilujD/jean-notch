@@ -44,6 +44,10 @@ Jean's built-in WebSocket server, unless you turn on an [experimental feature](#
   moves when a run finishes. Over the limit, the count turns orange with a ⚠ icon. The
   default limit is 10 million. Change it in the menu (**Token Warning**), or set any value with
   `defaults write build.jean.notch tokenWarning -int 3000000` (0 turns it off).
+- **Context size:** before the total, each row shows the context size of the session's last
+  run, for example "ctx 142k · 3.2M". It is that run's input plus cache reads and writes (what
+  filled the model's context window), as in Jean's Details menu. It moves when a run ends,
+  and does not show until a run reports usage. The Token Warning applies only to the total.
 - **Secret:** when a session asks for a secret with Jean MCP's `request_secret` tool, its row
   shows an orange "Secret" with what it asks for, for example "Secret  my-session  OpenAI API key",
   and the alert plays the waiting sound. The notch has no form for it: click the row and type
@@ -62,6 +66,12 @@ Jean's built-in WebSocket server, unless you turn on an [experimental feature](#
   limit is over 80%, the collapsed notch shows an orange ⚠. Change the limit in the menu
   (**Usage Warning**) or with `defaults write build.jean.notch usageWarning -int 90`
   (0 turns it off). Jean's other agents (OpenCode, Cursor, Pi, and so on) give no usage data.
+- **Burn pace:** when a limit will reach 100% before its reset at the average rate since its
+  window started, its usage shows the time in orange, for example
+  "Claude  5h 62% · 4h55 → 100% at 16:20" (a weekday is added when it is not today). Like Jean,
+  the notch does not project in the first 5% of a window. The Claude session window is 5 hours
+  and weekly windows are 1 week; Codex and Grok send their window length. The collapsed ⚠
+  still follows only the Usage Warning limit.
 - **Dev servers:** when Jean runs dev servers (Run environments), a "▶ Dev" line above the
   plan usage lists them, for example "web :5173 · api-gateway :8000". Each name is the
   worktree (or the project, for a base session) and the port. Click one to open its URL in
@@ -127,12 +137,24 @@ Jean's built-in WebSocket server, unless you turn on an [experimental feature](#
   - JeanNotch finds a question asked as text when a run ends. It does not find one that was
     asked before JeanNotch started. The alert for such a run is still the "done" sound and
     confetti.
-  - Codex or OpenCode question tools have no card yet.
+  - An OpenCode 2.x `question` tool call gets the same card as an `AskUserQuestion` call,
+    while the run waits for it. **Send** needs an answer to every question. JeanNotch sends
+    the picked options to the open run (`answer_opencode_question`), as Jean's own card does,
+    and the same run goes on: no new message. It then saves your answer in the session, so
+    Jean shows which options you picked. The card goes away when the run goes on or ends,
+    also when you answer in Jean. If Jean refuses the answer, the card stays with the error.
+    An OpenCode question asked before JeanNotch started has no card. When the run ends, Jean
+    saves the session as waiting on a question (it does so for every run with an OpenCode
+    question, also an answered one), so the row shows "Question" again, without a card, until
+    you open the session in Jean or mark it read.
+  - Codex question tools have no card yet.
   - While this is on, JeanNotch reads the last run of each session that ends a run
     (`get_session`). When you click **Send**, it also reads the project and preference
     lists and the MCP servers (`list_projects`, `load_preferences`, `get_mcp_servers`), and
-    for an `AskUserQuestion` card it saves the answer (`update_session_state`).
-    While it is off, JeanNotch sends no message to a session.
+    for an `AskUserQuestion` card it saves the answer (`update_session_state`). For an
+    OpenCode card it calls `answer_opencode_question`, then `get_session` and
+    `update_session_state`.
+    While it is off, JeanNotch sends no message or answer to a session.
   - `defaults write build.jean.notch experimental.answerQuestions -bool true` also turns it on
     (restart JeanNotch after).
 
@@ -300,7 +322,9 @@ The pixel "J" and its palette are a nod to Jean's logo.
   not switch its visible session yet. A `jean://session/<id>` deep link in Jean is a planned
   follow-up.
 - A session waiting on a Claude question or plan is detected from the `AskUserQuestion` /
-  `ExitPlanMode` tool event or from the snapshot's `waiting_for_input`.
+  `ExitPlanMode` tool event or from the snapshot's `waiting_for_input`. A session waiting on
+  an OpenCode `question` tool is detected from its tool event only (Jean keeps the run open and
+  sets no `waiting_for_input`), so its row shows "Question" also with the experimental item off.
 - The status list shows at most 12 sessions ("+N more" for the rest). A "↳ lead name" line
   does not count as a session.
 

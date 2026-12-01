@@ -27,6 +27,9 @@ public struct SessionState: Equatable, Sendable, Identifiable {
     public internal(set) var secretLabel: String?
     /// The session that started this one through Jean MCP, from the snapshot.
     public internal(set) var delegatedBy: AllSessionsResponse.DelegatedBy?
+    /// The OpenCode question the open run waits on. Jean's snapshot shows that run as running
+    /// (it sets no `waiting_for_input`), so `load` must keep it.
+    public internal(set) var openCodeQuestion: PendingQuestion?
 
     /// Lower is more urgent; nil means hidden.
     public var urgency: Int? {
@@ -134,12 +137,14 @@ public struct SessionBoard: Equatable, Sendable {
                     let snapshotIsQuiet = state.status == .idle || state.status == .failed || state.status == .done
                     // Jean's snapshot has no flag for a secret request: the run just completed.
                     let waitsForSecret = old.status == .waiting(.secret) && old.unread
-                    if old.changedAt >= requestedAt || ((old.asksInText || waitsForSecret) && snapshotIsQuiet) {
+                    let asksInOpenRun = old.openCodeQuestion != nil && state.status == .running
+                    if old.changedAt >= requestedAt || ((old.asksInText || waitsForSecret) && snapshotIsQuiet) || asksInOpenRun {
                         state.status = old.status
                         state.changedAt = old.changedAt
                         state.pendingWait = old.pendingWait
                         state.asksInText = old.asksInText
                         state.secretLabel = old.secretLabel
+                        state.openCodeQuestion = old.openCodeQuestion
                     } else if old.status == state.status {
                         state.changedAt = old.changedAt
                     }
@@ -178,7 +183,7 @@ public struct SessionBoard: Equatable, Sendable {
             return ApplyResult()
         case .sending(let r), .done(let r, _), .failed(let r), .cancelled(let r),
              .permissionDenied(let r), .permissionRequest(let r, _), .approvalRequest(let r, _), .toolUse(let r, _),
-             .secretRequest(let r, _):
+             .secretRequest(let r, _), .openCodeQuestion(let r, _):
             ref = r
         }
 
@@ -190,6 +195,8 @@ public struct SessionBoard: Equatable, Sendable {
         let before = state.status
         // A run ended with a result: news even when a stale snapshot already showed that status.
         var runEnded = false
+        // Any later event of the session ends an OpenCode question: the run went on or ended.
+        state.openCodeQuestion = nil
 
         switch event {
         case .sending:
@@ -228,6 +235,10 @@ public struct SessionBoard: Equatable, Sendable {
                 // A tool ran: any mid-run approval was answered.
                 state.status = .running
             }
+        case .openCodeQuestion(_, let question):
+            // No `pendingWait`: the question is asked inside the open run, so its end ends the wait.
+            state.status = .waiting(.question)
+            state.openCodeQuestion = question
         case .secretRequest(_, let label):
             // Like a blocking tool: the wait survives the `chat:done` that ends the run.
             state.status = .waiting(.secret)
@@ -297,7 +308,7 @@ public struct SessionBoard: Equatable, Sendable {
         sessions[sessionId]?.asksInText = false
     }
 
-    // MARK: Permission answered
+    // MARK: Mid-run wait answered
 
     /// The user answered a live permission request: the run that waited on it goes on.
     public mutating func markResumed(_ sessionId: String) {
@@ -305,6 +316,14 @@ public struct SessionBoard: Equatable, Sendable {
               sessions[sessionId]?.pendingWait == nil
         else { return }
         sessions[sessionId]?.status = .running
+    }
+
+    /// The user answered this OpenCode question: the run that waited on it goes on.
+    /// Jean sends no event for that, so nothing else ends the wait before the run's next tool use.
+    public mutating func markAnswered(_ sessionId: String, questionId: String) {
+        guard sessions[sessionId]?.openCodeQuestion?.id == questionId else { return }
+        sessions[sessionId]?.status = .running
+        sessions[sessionId]?.openCodeQuestion = nil
     }
 
     // MARK: Unread (Jean's state)

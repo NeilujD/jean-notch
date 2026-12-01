@@ -30,6 +30,9 @@ public enum JeanEvent: Equatable, Sendable {
     /// Codex/OpenCode/Devin ask mid-run; the run resumes once answered.
     case approvalRequest(SessionRef, WaitKind)
     case toolUse(SessionRef, name: String)
+    /// OpenCode's `question` tool asks mid-run. The run stays open, blocked until
+    /// `answer_opencode_question` answers this tool call.
+    case openCodeQuestion(SessionRef, PendingQuestion)
     /// The agent called Jean MCP's `request_secret`: the run ends, and Jean asks the user for
     /// the secret. `label` names it (for example "OpenAI API key"); never a secret value.
     case secretRequest(SessionRef, label: String?)
@@ -77,6 +80,11 @@ public enum JeanEvent: Equatable, Sendable {
             if jeanMcpToolName(toolName) == "request_secret" {
                 return .secretRequest(ref, label: payload?.input?.label)
             }
+            // OpenCode's question tool keeps its lowercase name (`normalize_opencode_tool` in
+            // Jean's chat/opencode.rs). Without questions in the input there is nothing to show.
+            if toolName == "question", let id = payload?.id, let questions = payload?.input?.questions, !questions.isEmpty {
+                return .openCodeQuestion(ref, PendingQuestion(id: id, situation: "", questions: questions, form: .openCode))
+            }
             return .toolUse(ref, name: toolName)
         default: return nil
         }
@@ -106,8 +114,10 @@ struct EventPayload: Decodable {
     let sessionId: String?
     let worktreeId: String?
     let waitingForPlan: Bool?
+    /// The tool call id of `chat:tool_use`.
+    let id: String?
     let name: String?
-    /// The tool input of `chat:tool_use`. Only a secret request's label is read.
+    /// The tool input of `chat:tool_use`: a secret request's label, a question tool's questions.
     let input: ToolInput?
     let keys: [String]?
     let denials: [Denial]?
@@ -131,20 +141,22 @@ struct EventPayload: Decodable {
 
     enum CodingKeys: String, CodingKey {
         case sessionId = "session_id", worktreeId = "worktree_id"
-        case waitingForPlan = "waiting_for_plan", name, input, keys, denials
+        case waitingForPlan = "waiting_for_plan", id, name, input, keys, denials
         case prNumber = "pr_number", state, reviewDecision = "review_decision", checkStatus = "check_status"
     }
 
     struct ToolInput: Decodable {
         let label: String?
+        let questions: [PendingQuestion.Question]
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             let label = (try? c.decodeIfPresent(String.self, forKey: .label))?.trimmingCharacters(in: .whitespacesAndNewlines)
             self.label = label?.isEmpty == false ? label : nil
+            questions = PendingQuestion.questions(in: c, forKey: .questions)
         }
 
-        enum CodingKeys: String, CodingKey { case label }
+        enum CodingKeys: String, CodingKey { case label, questions }
     }
 
     /// `PermissionDenial` in Jean's chat/types.rs. Only a live request has an `rpc_id`.
@@ -182,6 +194,7 @@ struct EventPayload: Decodable {
         sessionId = try? c.decodeIfPresent(String.self, forKey: .sessionId)
         worktreeId = try? c.decodeIfPresent(String.self, forKey: .worktreeId)
         waitingForPlan = try? c.decodeIfPresent(Bool.self, forKey: .waitingForPlan)
+        id = try? c.decodeIfPresent(String.self, forKey: .id)
         name = try? c.decodeIfPresent(String.self, forKey: .name)
         input = try? c.decodeIfPresent(ToolInput.self, forKey: .input)
         keys = try? c.decodeIfPresent([String].self, forKey: .keys)
@@ -385,8 +398,8 @@ public enum UnreadSessions {
 
 // MARK: - get_session_debug_info
 
-/// A session's token usage summed over all its runs (`SessionDebugInfo.total_usage`).
-/// Jean writes a run's usage when the run ends, so the count moves on `chat:done`.
+/// Token usage of one run, or summed over a session's runs.
+/// Jean writes a run's usage when the run ends, so the counts move on `chat:done`.
 public struct TokenUsage: Decodable, Equatable, Sendable {
     public let inputTokens: UInt64
     public let outputTokens: UInt64
@@ -405,6 +418,12 @@ public struct TokenUsage: Decodable, Equatable, Sendable {
         inputTokens + outputTokens + cacheReadInputTokens + cacheCreationInputTokens
     }
 
+    /// Prompt size of a run: fresh input plus cache reads and writes, so what fills the
+    /// model's context window (Jean's `contextTokenCount`).
+    public var context: UInt64 {
+        inputTokens + cacheReadInputTokens + cacheCreationInputTokens
+    }
+
     /// "950", "12k", "3.2M", "42M".
     public static func format(_ tokens: UInt64) -> String {
         func short(_ value: Double, _ unit: String) -> String {
@@ -419,5 +438,25 @@ public struct TokenUsage: Decodable, Equatable, Sendable {
 }
 
 public struct SessionDebugInfo: Decodable, Equatable, Sendable {
+    /// Summed over all runs (`total_usage`).
     public let totalUsage: TokenUsage
+    /// The last run that reported usage, as Jean's `Session.latest_usage`.
+    /// `run_log_files` lists the runs in order, so no extra call is needed.
+    public let latestUsage: TokenUsage?
+
+    public init(totalUsage: TokenUsage, latestUsage: TokenUsage? = nil) {
+        self.totalUsage = totalUsage
+        self.latestUsage = latestUsage
+    }
+
+    enum CodingKeys: String, CodingKey { case totalUsage, runLogFiles }
+
+    private struct RunLogFile: Decodable { let usage: TokenUsage? }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        totalUsage = try c.decode(TokenUsage.self, forKey: .totalUsage)
+        let runs = try c.decodeIfPresent([RunLogFile].self, forKey: .runLogFiles) ?? []
+        latestUsage = runs.last { $0.usage != nil }?.usage
+    }
 }
