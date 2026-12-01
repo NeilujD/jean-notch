@@ -15,10 +15,12 @@ struct NotchView: View {
     @AppStorage(WarningLimit.tokens.key) private var tokenWarning = WarningLimit.tokens.defaultValue
     @AppStorage(WarningLimit.usage.key) private var usageWarning = WarningLimit.usage.defaultValue
     @AppStorage(ExperimentalFeature.stopSessions.key) private var stopsSessions = false
+    @AppStorage("showRecentSessions") private var showsRecent = false
 
     private let side: CGFloat = 44
     private let expandedWidth: CGFloat = 400
     private let maxRows = 12
+    private let recentRows = 8
     /// From the app bundle's Info.plist; nil when run outside the bundle (`swift run`).
     private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
 
@@ -176,13 +178,16 @@ struct NotchView: View {
             Text(reason).font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            let groups = store.board.visibleGroups
-            if groups.isEmpty {
-                Text("No active sessions").font(.caption).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    rows(groups, now: context.date)
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                VStack(alignment: .leading, spacing: 8) {
+                    let groups = store.board.visibleGroups
+                    if groups.isEmpty {
+                        Text("No active sessions").font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        rows(groups, now: context.date)
+                    }
+                    recent(now: context.date)
                 }
             }
         }
@@ -192,34 +197,60 @@ struct NotchView: View {
         let shown = WorktreeGroup.limit(groups, to: maxRows)
         let hidden = groups.reduce(0) { $0 + $1.sessions.count } - shown.reduce(0) { $0 + $1.sessions.count }
         return VStack(alignment: .leading, spacing: 8) {
-            ForEach(shown) { group in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text("\(group.projectName) › \(group.worktreeName)")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        if let badge = store.board.prBadges[group.worktreeId] {
-                            PrBadgeView(badge: badge)
-                        }
-                    }
-                    ForEach(group.clusters) { cluster in
-                        if let lead = cluster.lead {
-                            sessionBlock(lead, now: now)
-                            if let name = cluster.externalLeadName {
-                                LeadCaption(name: name).padding(.leading, 28)
-                            }
-                        } else {
-                            LeadCaption(name: cluster.leadName).padding(.leading, 6)
-                        }
-                        ForEach(cluster.subSessions) { session in
-                            sessionBlock(session, now: now).padding(.leading, 14)
-                        }
-                    }
-                }
-            }
+            ForEach(shown) { groupBlock($0, now: now) }
             if hidden > 0 {
                 Text("+\(hidden) more").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// Idle and read sessions, behind a toggle that stays as set.
+    @ViewBuilder private func recent(now: Date) -> some View {
+        let groups = store.board.recentGroups(limit: recentRows)
+        if !groups.isEmpty {
+            Button { showsRecent.toggle() } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
+                        .rotationEffect(.degrees(showsRecent ? 90 : 0))
+                    Text("Recent")
+                }
+                .font(.caption2).foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showsRecent ? "Hide recent sessions" : "Show recent sessions")
+            if showsRecent {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(groups) { groupBlock($0, now: now) }
+                }
+                .opacity(0.7)
+            }
+        }
+    }
+
+    private func groupBlock(_ group: WorktreeGroup, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text("\(group.projectName) › \(group.worktreeName)")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let badge = store.board.prBadges[group.worktreeId] {
+                    PrBadgeView(badge: badge)
+                }
+            }
+            ForEach(group.clusters) { cluster in
+                if let lead = cluster.lead {
+                    sessionBlock(lead, now: now)
+                    if let name = cluster.externalLeadName {
+                        LeadCaption(name: name).padding(.leading, 28)
+                    }
+                } else {
+                    LeadCaption(name: cluster.leadName).padding(.leading, 6)
+                }
+                ForEach(cluster.subSessions) { session in
+                    sessionBlock(session, now: now).padding(.leading, 14)
+                }
             }
         }
     }

@@ -359,14 +359,25 @@ public struct SessionBoard: Equatable, Sendable {
     /// Visible sessions grouped by worktree, then by lead session. Groups and clusters sort by
     /// urgency, then recency, of their first row; sub-sessions sort the same way under their lead.
     public var visibleGroups: [WorktreeGroup] {
-        let visible = sessions.values.filter { $0.urgency != nil }
-        let byWorktree = Dictionary(grouping: visible, by: \.worktreeId)
+        groups(of: sessions.values.filter { $0.urgency != nil })
+    }
+
+    /// The `limit` hidden sessions (idle or read) that changed last, grouped like `visibleGroups`.
+    public func recentGroups(limit: Int) -> [WorktreeGroup] {
+        let hidden = sessions.values.filter { $0.urgency == nil }.sorted(by: Self.moreUrgent)
+        return groups(of: hidden.prefix(limit))
+    }
+
+    /// `picked` grouped by worktree, then by lead session. A lead not in `picked` shows as "↳ leadName".
+    private func groups(of picked: some Collection<SessionState>) -> [WorktreeGroup] {
+        let ids = Set(picked.map(\.id))
+        let byWorktree = Dictionary(grouping: picked, by: \.worktreeId)
         let groups = byWorktree.map { worktreeId, members in
             let byLead = Dictionary(grouping: members) { lead(of: $0) }
             let clusters = byLead.map { leadId, rows in
                 // `lead(of:)` returns a session on the board.
                 let lead = sessions[leadId]!
-                let shown = lead.urgency != nil
+                let shown = ids.contains(leadId)
                 return SessionCluster(
                     id: leadId,
                     lead: shown ? lead : nil,
