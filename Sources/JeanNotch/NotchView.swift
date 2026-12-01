@@ -306,6 +306,7 @@ private struct SessionRow: View {
                         .font(.system(size: 10).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
+                .fixedSize() // one line: the name truncates instead
                 .opacity(showsStop ? 0 : 1)
             }
             .padding(.vertical, 3)
