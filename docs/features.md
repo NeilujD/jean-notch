@@ -12,6 +12,10 @@ What JeanNotch shows and does. Optional features are in [experimental.md](experi
   unread sessions as Jean: a waiting, failed, or done session stays until you open it in Jean
   or click its row. Running sessions always show; idle and read sessions are hidden. The header shows the
   installed version after "Jean", for example "v1.5.0".
+- **Recent sessions:** click **Recent** under the list to show the 8 idle or read sessions
+  that changed last, newest first, dimmed and grouped the same way. Click it again to hide
+  them; the notch keeps your choice. Click a row to open the session in Jean. The line shows
+  only when there is a hidden session.
 - **Sub-sessions:** a session that another session started through Jean MCP shows indented
   under that lead session's row, in the lead's worktree group. The sort order applies to the
   lead rows; sub-sessions keep the same order under their lead. When the lead is hidden (idle

@@ -567,3 +567,26 @@ private func board(_ worktrees: [String: [String]]) throws -> SessionBoard {
     #expect(shown.first?.clusters.count == 1)
     #expect(shown.first?.clusters.first?.lead == nil)
 }
+
+@Test func recentGroupsListHiddenSessionsNewestFirst() throws {
+    // Visible: "run" (running) and "new" (done, unread). Hidden: the read and idle ones.
+    var board = try board(["w1": [
+        sub("run"), sub("new", "completed"),
+        sub("old", "completed", updatedAt: 1763400001), sub("mid", "crashed", updatedAt: 1763400002),
+        sub("last", "cancelled", updatedAt: 1763400003),
+    ]])
+    board.loadUnread(["new"], requestedAt: t0.addingTimeInterval(60))
+    #expect(board.recentGroups(limit: 10).flatMap(\.sessions).map(\.id) == ["last", "mid", "old"])
+    #expect(board.recentGroups(limit: 2).flatMap(\.sessions).map(\.id) == ["last", "mid"])
+
+    board.markRead(["new"])
+    #expect(board.recentGroups(limit: 10).flatMap(\.sessions).map(\.id).contains("new"))
+}
+
+@Test func recentSubSessionOfAVisibleLeadShowsTheLeadAsACaption() throws {
+    let board = try board(["w1": [sub("lead"), sub("a", "completed", lead: "lead")]])
+    let cluster = try #require(board.recentGroups(limit: 10).first?.clusters.first)
+    #expect(cluster.lead == nil)
+    #expect(cluster.leadName == "lead")
+    #expect(cluster.subSessions.map(\.id) == ["a"])
+}
