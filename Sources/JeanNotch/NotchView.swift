@@ -19,6 +19,8 @@ struct NotchView: View {
     private let side: CGFloat = 44
     private let expandedWidth: CGFloat = 400
     private let maxRows = 12
+    /// From the app bundle's Info.plist; nil when run outside the bundle (`swift run`).
+    private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
 
     var body: some View {
         content
@@ -138,6 +140,10 @@ struct NotchView: View {
             HStack(spacing: 6) {
                 MascotView(mood: mood, pixel: 2, lively: true)
                 Text("Jean")
+                if let version = Self.version {
+                    Text("v\(version)").font(.system(size: 9)).foregroundStyle(.tertiary).lineLimit(1)
+                        .accessibilityLabel("Version \(version)")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Color.clear.frame(width: panel.geometry.width + 12)
