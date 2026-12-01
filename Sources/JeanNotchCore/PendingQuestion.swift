@@ -119,7 +119,8 @@ public struct PendingQuestion: Equatable, Sendable {
 
     /// The `## Recap` block when the assistant wrote one, else the whole text.
     /// Keeps the end of a long text, because the lines before the question say the most.
-    static func situation(from content: String, limit: Int = 400) -> String {
+    /// The notch shows it in a scroll area, so the limit only stops a very long message.
+    static func situation(from content: String, limit: Int = 4000) -> String {
         let recap = content.range(of: "## Recap", options: .backwards).map { String(content[$0.upperBound...]) }
         let text = (recap ?? content).trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count > limit else { return text }

@@ -10,7 +10,8 @@
 - **Answer Questions in the Notch.** When a session ends its turn with a question, the
   expanded notch shows a card below the session row: the recap that the assistant wrote, the
   question, and its options. Pick an option, then click **Send**. The session continues with
-  your answer.
+  your answer. A long recap opens on its last lines: scroll up to read the rest. Headings,
+  lists, tables and code blocks show as they do in Jean.
 
   <p align="center">
     <img src="../assets/question-text.png" width="400" alt="Card for a question asked as text: the recap 'The login redirect is fixed on fix/login-redirect. 42/42 tests pass.', the question 'How do you want to ship the fix?' and three options"><br>
