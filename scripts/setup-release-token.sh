@@ -198,6 +198,18 @@ finish() {
 # the whole file before the first prompt, so an edit mid-run can't break it.
 # ──────────────────────────────────────────────────────────────────────────
 
+# can_push OWNER/REPO: true when $RELEASE_TOKEN may push there (HTTP 200; 403 = no
+# write access, 401 = bad token). The token goes through stdin, not argv.
+can_push() {
+  local code
+  code=$(printf 'user = "x-access-token:%s"\n' "$RELEASE_TOKEN" | curl -s -K - -o /dev/null -w '%{http_code}' \
+    "https://github.com/$1.git/info/refs?service=git-receive-pack") || return 1
+  if [[ "$code" != 200 ]]; then
+    warn "$1: push check returned HTTP $code."
+    return 1
+  fi
+}
+
 run_wizard() {
 
 TOTAL_STAGES=4
@@ -247,16 +259,17 @@ while true; do
     warn "That is not a fine-grained token (no github_pat_ prefix). Try again."
     continue
   fi
+  # Both repos are public, so a read succeeds with any token. Git's push handshake
+  # (info/refs for git-receive-pack) needs Contents write and writes nothing.
   if GH_TOKEN="$RELEASE_TOKEN" gh api "repos/$REPO/pulls?per_page=1" >/dev/null 2>&1 \
-    && GH_TOKEN="$RELEASE_TOKEN" gh api "repos/$REPO/contents/README.md" >/dev/null 2>&1 \
-    && GH_TOKEN="$RELEASE_TOKEN" gh api "repos/$TAP_REPO/contents/README.md" >/dev/null 2>&1; then
-    say "Token can read $REPO contents and pull requests, and $TAP_REPO contents."
+    && can_push "$REPO" && can_push "$TAP_REPO"; then
+    say "Token can read $REPO pull requests and push to $REPO and $TAP_REPO."
     break
   fi
-  warn "The token cannot read $REPO or $TAP_REPO. Check 'Only select repositories → jean-notch and homebrew-tap' and the permissions."
+  warn "The token cannot push to $REPO or $TAP_REPO. Check 'Only select repositories → jean-notch and homebrew-tap' and 'Contents: Read and write'."
   confirm "Paste another token?" || exit 1
 done
-note "Write access cannot be checked without writing; the first release PR run proves it."
+note "Pull requests write cannot be checked without writing; the first release PR run proves it."
 set_secret RELEASE_TOKEN "$RELEASE_TOKEN"
 unset RELEASE_TOKEN
 pause
