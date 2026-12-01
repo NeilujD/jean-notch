@@ -20,7 +20,6 @@ struct NotchView: View {
     private let side: CGFloat = 44
     private let expandedWidth: CGFloat = 400
     private let maxRows = 12
-    private let recentRows = 8
     /// From the app bundle's Info.plist; nil when run outside the bundle (`swift run`).
     private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
 
@@ -206,7 +205,7 @@ struct NotchView: View {
 
     /// Idle and read sessions, behind a toggle that stays as set.
     @ViewBuilder private func recent(now: Date) -> some View {
-        let groups = store.board.recentGroups(limit: recentRows)
+        let groups = store.board.recentGroups()
         if !groups.isEmpty {
             Button { showsRecent.toggle() } label: {
                 HStack(spacing: 4) {
