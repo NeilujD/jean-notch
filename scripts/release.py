@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release automation for JeanNotch. See "Releasing" in README.md.
+"""Release automation for JeanNotch. See "Releasing" in docs/development.md.
 
   release.py check-pr                 check PR_TITLE / PR_BODY (env)
   release.py prepare [--dry-run]      open or update the release PR from merges since the last release

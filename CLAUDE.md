@@ -1,10 +1,10 @@
 # JeanNotch
 
-macOS notch panel for Jean sessions. Swift package; see README.md for build, test and release.
+macOS notch panel for Jean sessions. Swift package; see README.md and docs/development.md for build, test and release.
 
 ## Pull requests
 
-Releases are built from PR titles and bodies (README "Releasing", `scripts/release.py`), so every PR follows these rules.
+Releases are built from PR titles and bodies (docs/development.md "Releasing", `scripts/release.py`), so every PR follows these rules.
 
 - **Title:** Conventional Commit. It sets the version bump: `feat:` minor, `fix:` / `perf:` / `refactor:` patch, `!` after the type major. `docs:`, `ci:`, `chore:`, `test:`, `build:`, `style:`, `revert:` stay out of the release notes.
 - **Body:** invoke the `mattpocock-skills:pr` skill and use its template: `## Summary`, `## Evidence`, `## Merge Danger`.

@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 run_tests() {
-  # Command Line Tools do not give Swift Testing to SwiftPM: see README "Build and run".
+  # Command Line Tools do not give Swift Testing to SwiftPM: see docs/development.md "Build and run".
   if [[ "$(xcode-select -p)" == */CommandLineTools ]]; then
     local clt=/Library/Developer/CommandLineTools
     swift test --build-system native \
