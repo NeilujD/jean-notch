@@ -362,8 +362,11 @@ public struct SessionBoard: Equatable, Sendable {
         groups(of: sessions.values.filter { $0.urgency != nil })
     }
 
+    /// How many recent sessions the notch shows.
+    public static let recentLimit = 8
+
     /// The `limit` hidden sessions (idle or read) that changed last, grouped like `visibleGroups`.
-    public func recentGroups(limit: Int) -> [WorktreeGroup] {
+    public func recentGroups(limit: Int = recentLimit) -> [WorktreeGroup] {
         let hidden = sessions.values.filter { $0.urgency == nil }.sorted(by: Self.moreUrgent)
         return groups(of: hidden.prefix(limit))
     }

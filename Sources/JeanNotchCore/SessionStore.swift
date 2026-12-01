@@ -167,10 +167,9 @@ public final class SessionStore {
                 self.board.load(snapshot, requestedAt: requestedAt)
                 self.tokens = self.tokens.filter { self.board.sessions[$0.key] != nil }
                 self.tokenTasks = self.tokenTasks.filter { self.board.sessions[$0.key] != nil }
-                for group in self.board.visibleGroups {
-                    for session in group.sessions where self.tokens[session.id] == nil {
-                        self.loadTokens(session.id)
-                    }
+                let rows = (self.board.visibleGroups + self.board.recentGroups()).flatMap(\.sessions)
+                for session in rows where self.tokens[session.id] == nil {
+                    self.loadTokens(session.id)
                 }
                 self.syncQuestions()
                 self.scheduleUnreadRefresh(after: .zero)

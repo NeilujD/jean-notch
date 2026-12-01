@@ -13,7 +13,8 @@ What JeanNotch shows and does. Optional features are in [experimental.md](experi
   or click its row. Running sessions always show; idle and read sessions are hidden. The header shows the
   installed version after "Jean", for example "v1.5.0".
 - **Recent sessions:** click **Recent** under the list to show the 8 idle or read sessions
-  that changed last, newest first, dimmed and grouped the same way. Click it again to hide
+  that changed last, newest first, dimmed and grouped the same way, with the same tokens and
+  context size as the other rows. Click it again to hide
   them; the notch keeps your choice. Click a row to open the session in Jean. The line shows
   only when there is a hidden session.
 - **Sub-sessions:** a session that another session started through Jean MCP shows indented
