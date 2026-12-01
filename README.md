@@ -24,6 +24,13 @@ Jean's built-in WebSocket server, unless you turn on an [experimental feature](#
   project › worktree, sorted waiting → failed → running → done. The notch shows the same
   unread sessions as Jean: a waiting, failed, or done session stays until you open it in Jean
   or click its row. Running sessions always show; idle and read sessions are hidden.
+- **Sub-sessions:** a session that another session started through Jean MCP shows indented
+  under that lead session's row, in the lead's worktree group. The sort order applies to the
+  lead rows; sub-sessions keep the same order under their lead. When the lead is hidden (idle
+  and read), a small "↳ lead name" line stays above its visible sub-sessions. A session
+  started from another worktree stays in its own worktree group, with "↳ lead name" under its
+  row. A sub-session of a sub-session shows under the top lead (one indent level only). Alerts,
+  sounds and the collapsed dot do not change.
 - **PR badge:** a worktree with a pull request shows one badge after its name:
   ✕ CI failing (red), ● Changes requested (orange), ◌ CI running (gray), ✓ Ready (green),
   or ⇡ Merged (purple), with the PR number. A closed PR or no PR shows no badge. The badge
@@ -300,7 +307,8 @@ The pixel "J" and its palette are a nod to Jean's logo.
 2. It connects only to localhost (`ws://127.0.0.1:<port>/ws`) and sends the token in an
    `Authorization: Bearer` header. If Jean binds to another host, JeanNotch refuses to connect.
    The token is never logged.
-3. On connect and on `ws:resync`, it loads a snapshot with `list_all_sessions`. After that it
+3. On connect and on `ws:resync`, it loads a snapshot with `list_all_sessions` (each
+   session's `delegated_by` gives its lead session). After that it
    follows live `chat:*` events. Structure events (`session-renamed`, `worktree:*`,
    `cache:invalidate`) trigger a debounced snapshot reload.
    The dev servers come from `get_run_environments`, on connect and after each
@@ -317,7 +325,8 @@ The pixel "J" and its palette are a nod to Jean's logo.
   `ExitPlanMode` tool event or from the snapshot's `waiting_for_input`. A session waiting on
   an OpenCode `question` tool is detected from its tool event only (Jean keeps the run open and
   sets no `waiting_for_input`), so its row shows "Question" also with the experimental item off.
-- The status list shows at most 12 sessions ("+N more" for the rest).
+- The status list shows at most 12 sessions ("+N more" for the rest). A "↳ lead name" line
+  does not count as a session.
 
 ## Releasing
 

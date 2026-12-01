@@ -183,7 +183,7 @@ struct NotchView: View {
     }
 
     private func rows(_ groups: [WorktreeGroup], now: Date) -> some View {
-        let shown = Self.limit(groups, to: maxRows)
+        let shown = WorktreeGroup.limit(groups, to: maxRows)
         let hidden = groups.reduce(0) { $0 + $1.sessions.count } - shown.reduce(0) { $0 + $1.sessions.count }
         return VStack(alignment: .leading, spacing: 8) {
             ForEach(shown) { group in
@@ -197,36 +197,17 @@ struct NotchView: View {
                             PrBadgeView(badge: badge)
                         }
                     }
-                    ForEach(group.sessions) { session in
-                        SessionRow(
-                            session: session, tokens: store.tokens[session.id], tokenLimit: tokenWarning, now: now,
-                            panel: panel, action: { actions.open(session) },
-                            stop: stopsSessions && session.status == .running ? { store.stop(session) } : nil,
-                            stopping: store.stopping.contains(session.id)
-                        )
-                        if stopsSessions, session.status == .running, let failure = store.stopErrors[session.id] {
-                            Text(failure).font(.system(size: 9)).foregroundStyle(.red).lineLimit(2)
-                                .padding(.horizontal, 6)
+                    ForEach(group.clusters) { cluster in
+                        if let lead = cluster.lead {
+                            sessionBlock(lead, now: now)
+                            if let name = cluster.externalLeadName {
+                                LeadCaption(name: name).padding(.leading, 28)
+                            }
+                        } else {
+                            LeadCaption(name: cluster.leadName).padding(.leading, 6)
                         }
-                        if let question = store.questions[session.id] {
-                            QuestionCard(
-                                pending: question, panel: panel,
-                                sending: store.answering.contains(question.id),
-                                failure: store.answerErrors[question.id]
-                            ) { store.answer(question, in: session, with: $0) }
-                        }
-                        if let request = store.permissions[session.id]?.first {
-                            PermissionCard(
-                                request: request, panel: panel,
-                                sending: store.answeringPermissions.contains(request.rpcId),
-                                failure: store.permissionErrors[request.rpcId]
-                            ) { store.answerPermission(request, in: session, approved: $0) }
-                        }
-                        if let plan = store.plans[session.id] {
-                            PlanCard(
-                                plan: plan, sending: store.approving.contains(session.id),
-                                failure: store.approveErrors[session.id]
-                            ) { store.approve(plan, in: session) }
+                        ForEach(cluster.subSessions) { session in
+                            sessionBlock(session, now: now).padding(.leading, 14)
                         }
                     }
                 }
@@ -237,19 +218,49 @@ struct NotchView: View {
         }
     }
 
-    /// First `limit` sessions in board order, keeping their groups.
-    static func limit(_ groups: [WorktreeGroup], to limit: Int) -> [WorktreeGroup] {
-        var left = limit
-        var result: [WorktreeGroup] = []
-        for group in groups where left > 0 {
-            let sessions = Array(group.sessions.prefix(left))
-            left -= sessions.count
-            result.append(WorktreeGroup(
-                worktreeId: group.worktreeId, projectName: group.projectName,
-                worktreeName: group.worktreeName, sessions: sessions
-            ))
+    /// A session row with the cards it waits on.
+    @ViewBuilder private func sessionBlock(_ session: SessionState, now: Date) -> some View {
+        SessionRow(
+            session: session, tokens: store.tokens[session.id], tokenLimit: tokenWarning, now: now,
+            panel: panel, action: { actions.open(session) },
+            stop: stopsSessions && session.status == .running ? { store.stop(session) } : nil,
+            stopping: store.stopping.contains(session.id)
+        )
+        if stopsSessions, session.status == .running, let failure = store.stopErrors[session.id] {
+            Text(failure).font(.system(size: 9)).foregroundStyle(.red).lineLimit(2)
+                .padding(.horizontal, 6)
         }
-        return result
+        if let question = store.questions[session.id] {
+            QuestionCard(
+                pending: question, panel: panel,
+                sending: store.answering.contains(question.id),
+                failure: store.answerErrors[question.id]
+            ) { store.answer(question, in: session, with: $0) }
+        }
+        if let request = store.permissions[session.id]?.first {
+            PermissionCard(
+                request: request, panel: panel,
+                sending: store.answeringPermissions.contains(request.rpcId),
+                failure: store.permissionErrors[request.rpcId]
+            ) { store.answerPermission(request, in: session, approved: $0) }
+        }
+        if let plan = store.plans[session.id] {
+            PlanCard(
+                plan: plan, sending: store.approving.contains(session.id),
+                failure: store.approveErrors[session.id]
+            ) { store.approve(plan, in: session) }
+        }
+    }
+}
+
+/// "↳ lead name": the session that started the rows below (or the row above).
+private struct LeadCaption: View {
+    let name: String
+
+    var body: some View {
+        Text("↳ \(name)").font(.system(size: 10)).foregroundStyle(.secondary)
+            .lineLimit(1).truncationMode(.tail)
+            .accessibilityLabel("Started by \(name)")
     }
 }
 
