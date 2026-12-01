@@ -420,3 +420,54 @@ private func unreadResponse(_ ids: String...) -> Data {
     #expect(board.sessions["s"]?.status == .waiting(.secret))
     #expect(board.sessions["s"]?.secretLabel == "Token")
 }
+
+private let openCodeQuestion = PendingQuestion(
+    id: "call_1", situation: "",
+    questions: [.init(question: "Which color?", options: [.init(label: "Red"), .init(label: "Blue")])],
+    form: .openCode
+)
+
+@Test func openCodeQuestionWaitsUntilTheRunGoesOn() throws {
+    var board = try board("s")
+    _ = board.apply(.sending(ref("s")), now: t0)
+    let ask = board.apply(.openCodeQuestion(ref("s"), openCodeQuestion), now: t0)
+    #expect(ask.alert?.status == .waiting(.question))
+    #expect(board.sessions["s"]?.openCodeQuestion == openCodeQuestion)
+
+    // Jean's snapshot shows the open run as running: the question stays.
+    board.load(try snapshot([("s", #","last_run_status":"running""#)]), requestedAt: t0.addingTimeInterval(5))
+    #expect(board.sessions["s"]?.status == .waiting(.question))
+    #expect(board.sessions["s"]?.openCodeQuestion == openCodeQuestion)
+
+    // Answered in Jean's window: the run's next tool use ends the wait.
+    _ = board.apply(.toolUse(ref("s"), name: "Read"), now: t0)
+    #expect(board.sessions["s"]?.status == .running)
+    #expect(board.sessions["s"]?.openCodeQuestion == nil)
+}
+
+@Test func openCodeQuestionEndsWithItsRun() throws {
+    for end in [JeanEvent.done(ref("s"), waitingForPlan: false), .failed(ref("s")), .cancelled(ref("s"))] {
+        var board = try board("s")
+        _ = board.apply(.openCodeQuestion(ref("s"), openCodeQuestion), now: t0)
+        _ = board.apply(end, now: t0)
+        #expect(board.sessions["s"]?.openCodeQuestion == nil, "\(end)")
+        #expect(board.sessions["s"]?.status != .waiting(.question), "\(end)")
+    }
+
+    // A snapshot that shows the run ended drops the question.
+    var board = try board("s")
+    _ = board.apply(.openCodeQuestion(ref("s"), openCodeQuestion), now: t0)
+    board.load(try snapshot([("s", #","last_run_status":"completed""#)]), requestedAt: t0.addingTimeInterval(5))
+    #expect(board.sessions["s"]?.status == .done)
+    #expect(board.sessions["s"]?.openCodeQuestion == nil)
+}
+
+@Test func answeredOpenCodeQuestionResumesTheRun() throws {
+    var board = try board("s")
+    _ = board.apply(.openCodeQuestion(ref("s"), openCodeQuestion), now: t0)
+    board.markAnswered("s", questionId: "other")
+    #expect(board.sessions["s"]?.status == .waiting(.question))
+    board.markAnswered("s", questionId: "call_1")
+    #expect(board.sessions["s"]?.status == .running)
+    #expect(board.sessions["s"]?.openCodeQuestion == nil)
+}

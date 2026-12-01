@@ -8,6 +8,8 @@ public struct PendingQuestion: Equatable, Sendable {
         case tool
         /// Text with "Reply with a number:" lists, which Jean shows as buttons.
         case text
+        /// An OpenCode `question` tool call. The run stays open until `answer_opencode_question`.
+        case openCode
     }
 
     /// The tool call id, or the message id for a question asked as text.
@@ -60,7 +62,7 @@ public struct PendingQuestion: Equatable, Sendable {
     /// (`InlineQuestionOptions.tsx`): the others are sent as not answered.
     public func isAnswered(by picks: Picks) -> Bool {
         switch form {
-        case .tool: questions.indices.allSatisfy { picks[$0]?.isEmpty == false }
+        case .tool, .openCode: questions.indices.allSatisfy { picks[$0]?.isEmpty == false }
         case .text: questions.indices.contains { picks[$0]?.isEmpty == false }
         }
     }
@@ -94,6 +96,27 @@ public struct PendingQuestion: Equatable, Sendable {
         return parts.isEmpty ? "No specific preferences selected." : parts.joined(separator: "\n\n")
     }
 
+    /// The `answers` of `answer_opencode_question`: the picked labels of each question, in
+    /// option order, as Jean's `handleQuestionAnswer` (src/components/chat/hooks/useMessageHandlers.ts) sends them.
+    func openCodeAnswers(for picks: Picks) -> [[String]] {
+        questions.enumerated().map { index, question in
+            (picks[index] ?? []).sorted()
+                .filter(question.options.indices.contains)
+                .map { question.options[$0].label }
+                .filter { !$0.isEmpty }
+        }
+    }
+
+    /// The args of Jean's `answer_opencode_question` (jean-core/src/http_server/dispatch.rs).
+    func openCodeAnswerArgs(for picks: Picks, worktreeId: String, worktreePath: String) -> [String: any Sendable] {
+        [
+            "worktreeId": worktreeId,
+            "worktreePath": worktreePath,
+            "toolCallId": id,
+            "answers": openCodeAnswers(for: picks),
+        ]
+    }
+
     /// The `## Recap` block when the assistant wrote one, else the whole text.
     /// Keeps the end of a long text, because the lines before the question say the most.
     static func situation(from content: String, limit: Int = 400) -> String {
@@ -103,6 +126,19 @@ public struct PendingQuestion: Equatable, Sendable {
         let tail = text.suffix(limit)
         let fromLineStart = tail.firstIndex(of: "\n").map { tail[tail.index(after: $0)...] } ?? tail
         return "…" + fromLineStart.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+extension PendingQuestion {
+    /// A question tool's `questions` input: a JSON array, or a string that holds the JSON array.
+    /// Empty when it is neither.
+    static func questions<Key: CodingKey>(in input: KeyedDecodingContainer<Key>, forKey key: Key) -> [Question] {
+        if let list = try? input.decode([Question].self, forKey: key) { return list }
+        if let text = try? input.decode(String.self, forKey: key),
+           let list = try? JSONDecoder().decode([Question].self, from: Data(text.utf8)) {
+            return list
+        }
+        return []
     }
 }
 
@@ -192,15 +228,7 @@ public struct SessionDetail: Decodable, Sendable {
                 questions = []
                 return
             }
-            // The list is a JSON array, or a string that holds the JSON array.
-            if let list = try? input.decode([PendingQuestion.Question].self, forKey: .questions) {
-                questions = list
-            } else if let text = try? input.decode(String.self, forKey: .questions),
-                      let list = try? JSONDecoder().decode([PendingQuestion.Question].self, from: Data(text.utf8)) {
-                questions = list
-            } else {
-                questions = []
-            }
+            questions = PendingQuestion.questions(in: input, forKey: .questions)
         }
     }
 

@@ -288,14 +288,21 @@ public final class SessionStore {
     // MARK: Questions (experimental)
 
     /// Reads the last message of each session that can ask a question: one that waits on a
-    /// question, or an unread one that finished (it can ask in its text). Drops the questions of the rest.
+    /// question, or an unread one that finished (it can ask in its text). An OpenCode question
+    /// comes with its event, so it needs no read. Drops the questions of the rest.
     private func syncQuestions() {
         guard answersQuestions else { return }
+        let live = board.sessions.values.filter { $0.openCodeQuestion != nil && !$0.worktreePath.isEmpty }
         let candidates = board.sessions.values.filter {
-            ($0.status == .waiting(.question) || ($0.status == .done && $0.unread)) && !$0.worktreePath.isEmpty
+            ($0.status == .waiting(.question) || ($0.status == .done && $0.unread))
+                && $0.openCodeQuestion == nil && !$0.worktreePath.isEmpty
         }
         let ids = Set(candidates.map(\.id))
-        for id in questions.keys where !ids.contains(id) { questions[id] = nil }
+        let liveIds = Set(live.map(\.id))
+        for id in questions.keys where !ids.contains(id) && !liveIds.contains(id) { questions[id] = nil }
+        for session in live where questions[session.id] != session.openCodeQuestion {
+            questions[session.id] = session.openCodeQuestion
+        }
         let open = Set(questions.values.map(\.id))
         for id in answering where !open.contains(id) { answering.remove(id) }
         for id in answerErrors.keys where !open.contains(id) { answerErrors[id] = nil }
@@ -357,6 +364,7 @@ public final class SessionStore {
     /// uses. Jean then starts the next run with the session's model and mode.
     /// The question closes on the `chat:sending` event. Jean answers the request itself only
     /// when that run ends, so only an error from it means something here.
+    /// An OpenCode question is answered in its open run instead (`answerOpenRun`).
     public func answer(_ question: PendingQuestion, in session: SessionState, with picks: PendingQuestion.Picks) {
         guard questions[session.id] == question, question.isAnswered(by: picks),
               !answering.contains(question.id)
@@ -364,6 +372,10 @@ public final class SessionStore {
         answering.insert(question.id)
         answerErrors[question.id] = nil
         storeLog.info("Answering question in \(session.id, privacy: .public)")
+        if question.form == .openCode {
+            answerOpenRun(question, in: session, with: picks)
+            return
+        }
         Task { [weak self, client] in
             do {
                 let context = try await Self.sendContext(for: session, client: client)
@@ -393,6 +405,51 @@ public final class SessionStore {
                 guard let self, self.answering.contains(question.id) else { return }
                 self.answering.remove(question.id)
                 // The socket can drop after Jean took the message, so this is not a sure failure.
+                self.answerErrors[question.id] = if case ClientError.notConnected = error {
+                    "Connection lost. Check the session in Jean."
+                } else {
+                    "Not sent: \(error)"
+                }
+            }
+        }
+    }
+
+    /// Replies to the OpenCode question, then saves the answer in the session as Jean's own card
+    /// does, so Jean's window shows the picked options. Jean answers once OpenCode took the
+    /// reply; the same run then goes on.
+    private func answerOpenRun(_ question: PendingQuestion, in session: SessionState, with picks: PendingQuestion.Picks) {
+        Task { [weak self, client] in
+            do {
+                _ = try await client.invoke("answer_opencode_question", args: question.openCodeAnswerArgs(
+                    for: picks, worktreeId: session.worktreeId, worktreePath: session.worktreePath
+                ))
+                guard let self else { return }
+                self.answering.remove(question.id)
+                self.board.markAnswered(session.id, questionId: question.id)
+                self.syncQuestions()
+                do {
+                    let raw = try await client.invoke("get_session", args: [
+                        "worktreeId": session.worktreeId,
+                        "worktreePath": session.worktreePath,
+                        "sessionId": session.id,
+                        "limit": 1,
+                    ])
+                    let saved = question.savedAnswers(for: picks, sessionResponse: raw)
+                    _ = try await client.invoke("update_session_state", args: [
+                        "worktreeId": session.worktreeId,
+                        "worktreePath": session.worktreePath,
+                        "sessionId": session.id,
+                        "answeredQuestions": saved.answered,
+                        "submittedAnswers": saved.submitted,
+                    ])
+                } catch {
+                    // The run has its answer; only Jean's view of the old card misses it.
+                    storeLog.error("Saving the OpenCode answer failed: \(String(describing: error), privacy: .private)")
+                }
+            } catch {
+                storeLog.error("answer_opencode_question failed: \(String(describing: error), privacy: .private)")
+                guard let self, self.answering.contains(question.id) else { return }
+                self.answering.remove(question.id)
                 self.answerErrors[question.id] = if case ClientError.notConnected = error {
                     "Connection lost. Check the session in Jean."
                 } else {
