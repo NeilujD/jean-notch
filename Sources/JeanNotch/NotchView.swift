@@ -29,6 +29,11 @@ struct NotchView: View {
             .onGeometryChange(for: CGSize.self, of: \.size) { actions.sizeChanged($0) }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .environment(\.colorScheme, .dark)
+            .onChange(of: panel.expanded) { _, expanded in
+                // A card the user opened or closed stays so until the notch collapses; the next
+                // expand (an alert, say) opens the most urgent card.
+                if !expanded { panel.cardFocus = .automatic }
+            }
     }
 
     private var content: some View {
@@ -36,18 +41,12 @@ struct NotchView: View {
             if panel.expanded {
                 header
                 VStack(spacing: 10) {
-                    list
-                    if store.connection == .online, !store.usage.isEmpty || !store.devServers.isEmpty {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Rectangle().fill(.white.opacity(0.12)).frame(height: 0.5)
-                            if !store.devServers.isEmpty {
-                                DevServersLine(servers: store.devServers, panel: panel)
-                            }
-                            if !store.usage.isEmpty {
-                                UsageFooter(usage: store.usage, warning: usageWarning)
-                            }
-                        }
-                    }
+                    // As tall as the list, up to the space the screen leaves; then it scrolls.
+                    ScrollView { list }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(maxHeight: listMaxHeight)
+                    VStack(spacing: 0) { footer }
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { panel.footerHeight = $0 }
                 }
                 .padding(.horizontal, 14).padding(.bottom, 12)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
@@ -65,6 +64,26 @@ struct NotchView: View {
         .clipShape(NotchShape(radius: panel.expanded ? 18 : 8))
         .animation(morph, value: panel.expanded)
         .animation(morph, value: width)
+    }
+
+    @ViewBuilder private var footer: some View {
+        if store.connection == .online, !store.usage.isEmpty || !store.devServers.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                Rectangle().fill(.white.opacity(0.12)).frame(height: 0.5)
+                if !store.devServers.isEmpty {
+                    DevServersLine(servers: store.devServers, panel: panel)
+                }
+                if !store.usage.isEmpty {
+                    UsageFooter(usage: store.usage, warning: usageWarning)
+                }
+            }
+        }
+    }
+
+    /// Screen height left under the header and over the footer, its spacing, the bottom
+    /// padding and an 8-point margin.
+    private var listMaxHeight: CGFloat {
+        max(120, panel.geometry.maxHeight - headerHeight - panel.footerHeight - 10 - 12 - 8)
     }
 
     private var morph: Animation {
@@ -160,8 +179,10 @@ struct NotchView: View {
         .font(.system(size: 11, weight: .medium))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14)
-        .frame(height: max(panel.geometry.height, 28))
+        .frame(height: headerHeight)
     }
+
+    private var headerHeight: CGFloat { max(panel.geometry.height, 28) }
 
     private var statusLine: String {
         switch store.connection {
@@ -178,25 +199,39 @@ struct NotchView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             TimelineView(.periodic(from: .now, by: 30)) { context in
+                let groups = store.board.visibleGroups
+                let shown = WorktreeGroup.limit(groups, to: maxRows)
+                let recent = store.board.recentGroups()
+                let open = panel.cardFocus.openCard(among: cardIds(shown + (showsRecent ? recent : [])))
                 VStack(alignment: .leading, spacing: 8) {
-                    let groups = store.board.visibleGroups
                     if groups.isEmpty {
                         Text("No active sessions").font(.caption).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
-                        rows(groups, now: context.date)
+                        rows(shown, hidden: rowCount(groups) - rowCount(shown), open: open, now: context.date)
                     }
-                    recent(now: context.date)
+                    self.recent(recent, open: open, now: context.date)
                 }
             }
         }
     }
 
-    private func rows(_ groups: [WorktreeGroup], now: Date) -> some View {
-        let shown = WorktreeGroup.limit(groups, to: maxRows)
-        let hidden = groups.reduce(0) { $0 + $1.sessions.count } - shown.reduce(0) { $0 + $1.sessions.count }
-        return VStack(alignment: .leading, spacing: 8) {
-            ForEach(shown) { groupBlock($0, now: now) }
+    private func rowCount(_ groups: [WorktreeGroup]) -> Int {
+        groups.reduce(0) { $0 + $1.sessions.count }
+    }
+
+    /// Sessions with a card, in board order.
+    private func cardIds(_ groups: [WorktreeGroup]) -> [String] {
+        groups.flatMap(\.sessions).map(\.id).filter(hasCard)
+    }
+
+    private func hasCard(_ id: String) -> Bool {
+        store.questions[id] != nil || store.permissions[id]?.isEmpty == false || store.plans[id] != nil
+    }
+
+    private func rows(_ shown: [WorktreeGroup], hidden: Int, open: String?, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(shown) { groupBlock($0, open: open, now: now) }
             if hidden > 0 {
                 Text("+\(hidden) more").font(.caption2).foregroundStyle(.secondary)
             }
@@ -204,8 +239,7 @@ struct NotchView: View {
     }
 
     /// Idle and read sessions, behind a toggle that stays as set.
-    @ViewBuilder private func recent(now: Date) -> some View {
-        let groups = store.board.recentGroups()
+    @ViewBuilder private func recent(_ groups: [WorktreeGroup], open: String?, now: Date) -> some View {
         if !groups.isEmpty {
             Button { showsRecent.toggle() } label: {
                 HStack(spacing: 4) {
@@ -220,14 +254,14 @@ struct NotchView: View {
             .accessibilityLabel(showsRecent ? "Hide recent sessions" : "Show recent sessions")
             if showsRecent {
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(groups) { groupBlock($0, now: now) }
+                    ForEach(groups) { groupBlock($0, open: open, now: now) }
                 }
                 .opacity(0.7)
             }
         }
     }
 
-    private func groupBlock(_ group: WorktreeGroup, now: Date) -> some View {
+    private func groupBlock(_ group: WorktreeGroup, open: String?, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Text("\(group.projectName) › \(group.worktreeName)")
@@ -240,7 +274,7 @@ struct NotchView: View {
             }
             ForEach(group.clusters) { cluster in
                 if let lead = cluster.lead {
-                    sessionBlock(lead, now: now)
+                    sessionBlock(lead, open: open, now: now)
                     if let name = cluster.externalLeadName {
                         LeadCaption(name: name).padding(.leading, 28)
                     }
@@ -248,17 +282,20 @@ struct NotchView: View {
                     LeadCaption(name: cluster.leadName).padding(.leading, 6)
                 }
                 ForEach(cluster.subSessions) { session in
-                    sessionBlock(session, now: now).padding(.leading, 14)
+                    sessionBlock(session, open: open, now: now).padding(.leading, 14)
                 }
             }
         }
     }
 
-    /// A session row with the cards it waits on.
-    @ViewBuilder private func sessionBlock(_ session: SessionState, now: Date) -> some View {
+    /// A session row with the cards it waits on, when they are the `open` ones.
+    @ViewBuilder private func sessionBlock(_ session: SessionState, open: String?, now: Date) -> some View {
         SessionRow(
             session: session, tokens: store.tokens[session.id], tokenLimit: tokenWarning, now: now,
             panel: panel, action: { actions.open(session) },
+            card: hasCard(session.id) ? CardToggle(open: open == session.id) {
+                withAnimation(morph) { panel.cardFocus = .toggle(session.id, open: open) }
+            } : nil,
             stop: stopsSessions && session.status == .running ? { store.stop(session) } : nil,
             stopping: store.stopping.contains(session.id)
         )
@@ -266,6 +303,12 @@ struct NotchView: View {
             Text(failure).font(.system(size: 9)).foregroundStyle(.red).lineLimit(2)
                 .padding(.horizontal, 6)
         }
+        if open == session.id {
+            cards(for: session)
+        }
+    }
+
+    @ViewBuilder private func cards(for session: SessionState) -> some View {
         if let question = store.questions[session.id] {
             QuestionCard(
                 pending: question, panel: panel,
@@ -307,6 +350,8 @@ private struct SessionRow: View {
     let now: Date
     let panel: PanelState
     let action: () -> Void
+    /// Nil when the session waits on no card.
+    let card: CardToggle?
     /// Experimental. Nil when the row has no stop button.
     var stop: (() -> Void)?
     var stopping = false
@@ -316,34 +361,18 @@ private struct SessionRow: View {
     private var showsStop: Bool { stop != nil && (hovering || stopping) }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                StatusBadge(session: session)
-                Text(session.name).font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
-                    .layoutPriority(1)
-                if let label = session.secretLabel {
-                    Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.tail)
-                        .accessibilityLabel("Secret: \(label)")
+        HStack(spacing: 0) {
+            if let card {
+                Button(action: card.toggle) {
+                    StatusBadge(session: session, cardOpen: card.open)
+                        .padding(.leading, 6).padding(.trailing, 8).padding(.vertical, 3)
+                        .contentShape(Rectangle())
                 }
-                Spacer(minLength: 4)
-                HStack(spacing: 8) {
-                    if let tokens, tokens.totalUsage.total > 0 {
-                        TokenCount(
-                            total: tokens.totalUsage.total, context: tokens.latestUsage?.context ?? 0, limit: tokenLimit)
-                    }
-                    Text(Self.age(from: session.changedAt, to: now))
-                        .font(.system(size: 10).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                .fixedSize() // one line: the name truncates instead
-                .opacity(showsStop ? 0 : 1)
+                .buttonStyle(.plain)
+                .accessibilityLabel(card.open ? "Hide what the session waits on" : "Show what the session waits on")
             }
-            .padding(.vertical, 3)
-            .padding(.horizontal, 6)
-            .contentShape(Rectangle())
+            Button(action: action) { label }.buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
         .foregroundStyle(.white)
         .overlay(alignment: .trailing) {
             if showsStop, let stop {
@@ -352,6 +381,35 @@ private struct SessionRow: View {
         }
         .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(showsStop ? 0.08 : 0)))
         .onHover { panel.hoverRow(session.id, inside: $0) }
+    }
+
+    private var label: some View {
+        HStack(spacing: 8) {
+            if card == nil { StatusBadge(session: session) }
+            Text(session.name).font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
+                .layoutPriority(1)
+            if let label = session.secretLabel {
+                Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.tail)
+                    .accessibilityLabel("Secret: \(label)")
+            }
+            Spacer(minLength: 4)
+            HStack(spacing: 8) {
+                if let tokens, tokens.totalUsage.total > 0 {
+                    TokenCount(
+                        total: tokens.totalUsage.total, context: tokens.latestUsage?.context ?? 0, limit: tokenLimit)
+                }
+                Text(Self.age(from: session.changedAt, to: now))
+                    .font(.system(size: 10).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize() // one line: the name truncates instead
+            .opacity(showsStop ? 0 : 1)
+        }
+        .padding(.vertical, 3)
+        .padding(.leading, card == nil ? 6 : 0)
+        .padding(.trailing, 6)
+        .contentShape(Rectangle())
     }
 
     private func stopButton(_ stop: @escaping () -> Void) -> some View {
@@ -668,8 +726,16 @@ private struct TokenCount: View {
     }
 }
 
+/// The badge of a row that waits on a card: a click shows or hides the card.
+private struct CardToggle {
+    let open: Bool
+    let toggle: () -> Void
+}
+
 private struct StatusBadge: View {
     let session: SessionState
+    /// Nil when the session waits on no card; else a chevron shows whether it is open.
+    var cardOpen: Bool?
 
     var body: some View {
         HStack(spacing: 3) {
@@ -679,6 +745,10 @@ private struct StatusBadge: View {
                 Circle().fill(color).frame(width: 6, height: 6)
             }
             Text(label).font(.system(size: 9, weight: .semibold))
+            if let cardOpen {
+                Image(systemName: "chevron.right").font(.system(size: 7, weight: .bold))
+                    .rotationEffect(.degrees(cardOpen ? 90 : 0))
+            }
         }
         .foregroundStyle(color)
         .frame(width: 70, alignment: .leading)

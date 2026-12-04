@@ -9,17 +9,24 @@ struct NotchGeometry: Equatable {
     var width: CGFloat
     var height: CGFloat
     var hasNotch: Bool
+    /// From the screen top down to the Dock (or the screen bottom): the tallest the panel may be.
+    var maxHeight: CGFloat = .infinity
 
     /// Picks the built-in notched screen, else the primary screen.
     static func current() -> (NSScreen, NotchGeometry)? {
         if let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }),
            let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
             let width = screen.frame.width - left.width - right.width
-            return (screen, NotchGeometry(width: width, height: screen.safeAreaInsets.top, hasNotch: true))
+            return (screen, NotchGeometry(
+                width: width, height: screen.safeAreaInsets.top, hasNotch: true, maxHeight: maxHeight(of: screen)))
         }
         guard let screen = NSScreen.screens.first else { return nil }
         let menuBar = screen.frame.maxY - screen.visibleFrame.maxY
-        return (screen, NotchGeometry(width: 0, height: max(menuBar, 24), hasNotch: false))
+        return (screen, NotchGeometry(width: 0, height: max(menuBar, 24), hasNotch: false, maxHeight: maxHeight(of: screen)))
+    }
+
+    private static func maxHeight(of screen: NSScreen) -> CGFloat {
+        screen.frame.maxY - screen.visibleFrame.minY
     }
 }
 
