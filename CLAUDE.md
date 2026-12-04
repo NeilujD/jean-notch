@@ -2,6 +2,10 @@
 
 macOS notch panel for Jean sessions. Swift package; see README.md and docs/development.md for build, test and release.
 
+## Issues
+
+Issue tracker: Orbit project `JN` (jean-notch). Not Linear.
+
 ## Pull requests
 
 Releases are built from PR titles and bodies (docs/development.md "Releasing", `scripts/release.py`), so every PR follows these rules.
