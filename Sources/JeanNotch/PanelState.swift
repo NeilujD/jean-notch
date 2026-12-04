@@ -20,6 +20,10 @@ final class PanelState {
     /// Experimental: the session row under the pointer, and whether its stop button asks "Stop?".
     private(set) var hoveredRow: String?
     private(set) var stopArmed = false
+    /// The one open card. Back to automatic when the notch collapses.
+    var cardFocus = CardFocus.automatic
+    /// Height of the dev server and usage lines, which the session list must leave free.
+    var footerHeight: CGFloat = 0
 
     var expanded: Bool { hovering || alerting }
 
